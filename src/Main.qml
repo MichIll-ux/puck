@@ -40,6 +40,16 @@ ApplicationWindow {
         closeDetail()
         statsVisible = true
         backend.loadStats()
+        if (stats.ahlTab)
+            backend.loadAhl()
+    }
+
+    // Reloads what the open tab shows.
+    function refreshStats() {
+        if (stats.ahlTab)
+            backend.loadAhl(true)
+        else
+            backend.loadStats(true)
     }
 
     function closeStats() { statsVisible = false }
@@ -92,7 +102,7 @@ ApplicationWindow {
     Shortcut {
         sequences: ["Space", "R"]
         context: Qt.ApplicationShortcut
-        onActivated: win.statsVisible ? backend.loadStats(true) : backend.refresh()
+        onActivated: win.statsVisible ? win.refreshStats() : backend.refresh()
     }
     Shortcut {
         sequences: ["Left", "H"]
@@ -346,8 +356,10 @@ ApplicationWindow {
             anchors.fill: parent
             visible: win.statsVisible
             stats: backend.stats
+            ahl: backend.ahl
             onClose: win.closeStats()
-            onRefresh: backend.loadStats(true)
+            onRefresh: win.refreshStats()
+            onAhlRequested: backend.loadAhl()
         }
 
         ShortcutHelp {

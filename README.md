@@ -17,12 +17,22 @@ its goals period by period: scorer, assists, time, the score after each goal,
 and whether it was a power play, short-handed, empty-net or penalty-shot goal.
 A running game's goals refresh with the scores.
 
-The statistics center (S, or the bars in the header) has five tabs: both
+The statistics center (S, or the bars in the header) has six tabs: both
 conference tables with a mark for the teams in a playoff position, the top 50
 in points, goals and assists, and the top 10 goalies by wins with save
-percentage and goals-against average. With it open, ← → change the tab. The
+percentage and goals-against average, and the German players in the AHL. With it open, ← → change the tab. The
 tables come from the `api-web.nhle.com` standings and leaders endpoints, the
 goalies from the league's statistics service at `api.nhle.com`.
+
+The AHL tab lists every player born in Germany with the current AHL season's
+numbers: games, goals, assists, points, plus-minus, penalty minutes and shots
+for skaters; games, record, save percentage, goals-against average and
+shutouts for goalies. The AHL has no public API of its own; the numbers come
+from the statistics feed behind the AHL's own stats site (HockeyTech), which
+publishes the birthplace as "Town, Country" and no country field, so Germany
+is recognized by that text. The feed is large, so it is only fetched once the
+tab opens and kept for 15 minutes. It needs the key the AHL's site itself
+uses; `PUCK_AHL_KEY` overrides it if the feed ever changes.
 
 Puck follows the Omarchy theme accent, window rounding, and language live.
 Until a language is picked under Setup > Language, it uses the system locale.

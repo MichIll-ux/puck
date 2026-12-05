@@ -9,12 +9,20 @@ Rectangle {
     id: center
     // backend.stats: east, west, goals, assists, goalies, loading, failed.
     property var stats: ({})
+    // backend.ahl: skaters, goalies, season, loading, failed.
+    property var ahl: ({})
     signal close()
     signal refresh()
+    // The AHL numbers are large, so they are asked for once their tab opens.
+    signal ahlRequested()
 
     readonly property real u: Qt.application.font.pixelSize
-    readonly property int tabCount: 5
+    readonly property int tabCount: 6
+    readonly property int ahlIndex: 5
+    readonly property bool ahlTab: tabs.currentIndex === ahlIndex
     property alias currentIndex: tabs.currentIndex
+    readonly property bool loading: ahlTab ? !!ahl.loading : !!stats.loading
+    readonly property bool failed: ahlTab ? !!ahl.failed : !!stats.failed
     color: "#cc000000"
 
     MouseArea { anchors.fill: parent; onClicked: center.close() }
@@ -214,7 +222,7 @@ Rectangle {
                     elide: Text.ElideRight
                 }
                 BusyIndicator {
-                    running: !!center.stats.loading
+                    running: center.loading
                     visible: running
                     Layout.preferredWidth: center.u * 2.3
                     Layout.preferredHeight: center.u * 2.3
@@ -240,18 +248,21 @@ Rectangle {
                 id: tabs
                 Layout.fillWidth: true
                 background: Item {}
+                onCurrentIndexChanged: if (currentIndex === center.ahlIndex) center.ahlRequested()
                 TabButton { text: qsTr("Standings") }
                 TabButton { text: qsTr("Points") }
                 TabButton { text: qsTr("Goals") }
                 TabButton { text: qsTr("Assists") }
                 TabButton { text: qsTr("Goalies") }
+                TabButton { text: qsTr("AHL") }
             }
 
             // A failed load says so; whatever arrived before stays visible.
             Label {
                 Layout.fillWidth: true
-                visible: !!center.stats.failed
-                text: qsTr("Some statistics could not be loaded.") + " " + qsTr("Puck tries again on its own, or press R.")
+                visible: center.failed
+                text: (center.ahlTab ? qsTr("The AHL numbers could not be loaded.") : qsTr("Some statistics could not be loaded."))
+                      + " " + qsTr("Press R to try again.")
                 wrapMode: Text.Wrap
                 color: "#d9534f"
             }
@@ -352,6 +363,147 @@ Rectangle {
                             Cell { span: 3.6; text: center.decimal(goalie.modelData.gaa, 2) }
                             Cell { span: 2.4; text: center.number(goalie.modelData.so) }
                         }
+                    }
+                }
+
+                Page {
+                    id: ahlPage
+                    readonly property var skaters: center.ahl.skaters || []
+                    readonly property var goalies: center.ahl.goalies || []
+
+                    Label {
+                        text: qsTr("German players in the AHL")
+                        font.bold: true
+                        font.pixelSize: Math.round(center.u * 1.15)
+                        color: "#f4f4f5"
+                        Layout.bottomMargin: 2
+                    }
+                    Label {
+                        text: center.ahl.season
+                              ? qsTr("Season %1").arg(center.ahl.season) + "  ·  " + qsTr("Born in Germany")
+                              : qsTr("Born in Germany")
+                        color: "#8a8a91"
+                        font.pixelSize: Math.round(center.u * 0.86)
+                        Layout.bottomMargin: 8
+                    }
+
+                    Label {
+                        visible: !center.ahl.loading && !center.ahl.failed && !!center.ahl.updated
+                                 && ahlPage.skaters.length + ahlPage.goalies.length === 0
+                        text: qsTr("No German players found in the AHL right now.")
+                        color: "#9a9aa0"
+                    }
+
+                    // Skaters, best scorer first.
+                    Label {
+                        visible: ahlPage.skaters.length > 0
+                        text: qsTr("Skaters")
+                        font.bold: true
+                        color: "#c4c4ca"
+                        Layout.topMargin: 4
+                    }
+                    Line {
+                        visible: ahlPage.skaters.length > 0
+                        Item { Layout.fillWidth: true }
+                        HeadCell { span: 2.4; text: qsTr("GP") }
+                        HeadCell { span: 2.4; text: qsTr("G") }
+                        HeadCell { span: 2.4; text: qsTr("A") }
+                        HeadCell { span: 2.8; text: qsTr("PTS") }
+                        HeadCell { span: 2.8; text: qsTr("+/-") }
+                        HeadCell { span: 2.8; text: qsTr("PIM") }
+                        HeadCell { span: 2.8; text: qsTr("SOG") }
+                    }
+                    Repeater {
+                        model: ahlPage.skaters
+                        Line {
+                            id: skater
+                            required property var modelData
+                            Crest { logo: skater.modelData.logo }
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 0
+                                Label {
+                                    Layout.fillWidth: true
+                                    text: skater.modelData.name
+                                    color: "#f4f4f5"
+                                    elide: Text.ElideRight
+                                }
+                                Label {
+                                    Layout.fillWidth: true
+                                    text: skater.modelData.position + "  ·  " + skater.modelData.team
+                                          + "  ·  " + qsTr("Age %1").arg(center.number(skater.modelData.age))
+                                    color: "#8a8a91"
+                                    font.pixelSize: Math.round(center.u * 0.86)
+                                    elide: Text.ElideRight
+                                }
+                            }
+                            Cell { span: 2.4; text: center.number(skater.modelData.gp) }
+                            Cell { span: 2.4; text: center.number(skater.modelData.g) }
+                            Cell { span: 2.4; text: center.number(skater.modelData.a) }
+                            Cell { span: 2.8; text: center.number(skater.modelData.pts); color: "#f4f4f5"; font.bold: true }
+                            Cell { span: 2.8; text: center.signed(skater.modelData.pm) }
+                            Cell { span: 2.8; text: center.number(skater.modelData.pim) }
+                            Cell { span: 2.8; text: center.number(skater.modelData.sog) }
+                        }
+                    }
+
+                    // Goalies, most wins first.
+                    Label {
+                        visible: ahlPage.goalies.length > 0
+                        text: qsTr("Goalies")
+                        font.bold: true
+                        color: "#c4c4ca"
+                        Layout.topMargin: 14
+                    }
+                    Line {
+                        visible: ahlPage.goalies.length > 0
+                        Item { Layout.fillWidth: true }
+                        HeadCell { span: 2.4; text: qsTr("GP") }
+                        HeadCell { span: 2.4; text: qsTr("W") }
+                        HeadCell { span: 2.4; text: qsTr("L") }
+                        HeadCell { span: 2.4; text: qsTr("OTL") }
+                        HeadCell { span: 3.6; text: qsTr("SV%") }
+                        HeadCell { span: 3.6; text: qsTr("GAA") }
+                        HeadCell { span: 2.4; text: qsTr("SO") }
+                    }
+                    Repeater {
+                        model: ahlPage.goalies
+                        Line {
+                            id: netminder
+                            required property var modelData
+                            Crest { logo: netminder.modelData.logo }
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 0
+                                Label {
+                                    Layout.fillWidth: true
+                                    text: netminder.modelData.name
+                                    color: "#f4f4f5"
+                                    elide: Text.ElideRight
+                                }
+                                Label {
+                                    Layout.fillWidth: true
+                                    text: netminder.modelData.team + "  ·  " + qsTr("Age %1").arg(center.number(netminder.modelData.age))
+                                    color: "#8a8a91"
+                                    font.pixelSize: Math.round(center.u * 0.86)
+                                    elide: Text.ElideRight
+                                }
+                            }
+                            Cell { span: 2.4; text: center.number(netminder.modelData.gp) }
+                            Cell { span: 2.4; text: center.number(netminder.modelData.w); color: "#f4f4f5"; font.bold: true }
+                            Cell { span: 2.4; text: center.number(netminder.modelData.l) }
+                            Cell { span: 2.4; text: center.number(netminder.modelData.otl) }
+                            Cell { span: 3.6; text: netminder.modelData.gp > 0 ? center.decimal(netminder.modelData.svPct, 3) : "–" }
+                            Cell { span: 3.6; text: netminder.modelData.gp > 0 ? center.decimal(netminder.modelData.gaa, 2) : "–" }
+                            Cell { span: 2.4; text: center.number(netminder.modelData.so) }
+                        }
+                    }
+
+                    Label {
+                        Layout.topMargin: 12
+                        text: qsTr("Source: the AHL's statistics feed")
+                        color: "#8a8a91"
+                        font.pixelSize: Math.round(center.u * 0.86)
                     }
                 }
             }

@@ -3,6 +3,8 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSignalSpy>
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -308,6 +310,125 @@ private slots:
         QVERIFY(backend.stats()["east"].toList().isEmpty());
     }
 
+    void picksTheAhlSeason()
+    {
+        const QByteArray json = read(PUCK_TEST_DATA "/ahl-seasons.json");
+        // The newest regular season that has started; playoffs and the
+        // all-star event are skipped.
+        QCOMPARE(Backend::parseAhlSeason(json, QDate(2026, 12, 5))["id"].toString(), QString("94"));
+        QCOMPARE(Backend::parseAhlSeason(json, QDate(2026, 12, 5))["name"].toString(), QString("2026-27"));
+        QCOMPARE(Backend::parseAhlSeason(json, QDate(2026, 6, 1))["id"].toString(), QString("90"));
+        QVERIFY(Backend::parseAhlSeason(json, QDate(1990, 1, 1)).isEmpty());
+        QVERIFY(Backend::parseAhlSeason("<html>", QDate(2026, 12, 5)).isEmpty());
+    }
+
+    void recognizesGermanBirthplaces()
+    {
+        QVERIFY(Backend::bornInGermany("Weißwasser, Germany"));
+        QVERIFY(Backend::bornInGermany(" Berlin ,  germany "));
+        QVERIFY(Backend::bornInGermany("Köln, Deutschland"));
+        QVERIFY(!Backend::bornInGermany("Winnipeg, MB"));
+        QVERIFY(!Backend::bornInGermany("Minsk, Belarus"));
+        QVERIFY(!Backend::bornInGermany(""));
+    }
+
+    void readsTheGermanSkatersOfTheAhl()
+    {
+        const QVariantList skaters = Backend::parseAhlSkaters(read(PUCK_TEST_DATA "/ahl-skaters.json"));
+        // A goalie in the list and a Canadian are left out; best scorer first.
+        QStringList names;
+        for (const auto &row : skaters)
+            names << row.toMap()["name"].toString();
+        QCOMPARE(names, QStringList({"Lukas Reichel", "Julian Lutz", "Phillip Sinn"}));
+
+        const QVariantMap first = skaters[0].toMap();
+        QCOMPARE(first["gp"].toInt(), 23);
+        QCOMPARE(first["g"].toInt(), 5);
+        QCOMPARE(first["a"].toInt(), 12);
+        QCOMPARE(first["pts"].toInt(), 17);
+        QCOMPARE(first["team"].toString(), QString("Providence Bruins"));
+        QVERIFY(first["logo"].toString().endsWith("/50x50/309.png"));
+        QCOMPARE(skaters[2].toMap()["pm"].toInt(), -10);
+        QCOMPARE(skaters[2].toMap()["position"].toString(), QString("D"));
+    }
+
+    void readsTheGermanGoaliesOfTheAhl()
+    {
+        const QVariantList goalies = Backend::parseAhlGoalies(read(PUCK_TEST_DATA "/ahl-goalies.json"));
+        QCOMPARE(goalies.size(), 1);
+        const QVariantMap goalie = goalies[0].toMap();
+        QCOMPARE(goalie["name"].toString(), QString("Arno Tiefensee"));
+        QCOMPARE(goalie["gp"].toInt(), 4);
+        QCOMPARE(goalie["w"].toInt(), 0);
+        QCOMPARE(goalie["svPct"].toDouble(), 0.829);
+        QCOMPARE(goalie["gaa"].toDouble(), 4.93);
+    }
+
+    // The AHL feed answers every view on one path, so the files of the other
+    // tests cannot tell them apart; a small server does.
+    void loadsTheGermansOfTheAhl()
+    {
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        QStringList requests;
+        connect(&server, &QTcpServer::newConnection, &server, [&] {
+            while (QTcpSocket *socket = server.nextPendingConnection()) {
+                connect(socket, &QTcpSocket::readyRead, socket, [&requests, socket] {
+                    const QByteArray head = socket->readAll();
+                    const QString line = QString::fromLatin1(head.left(head.indexOf('\r')));
+                    requests << line;
+                    QByteArray body;
+                    if (line.contains("view=seasons"))
+                        body = read(PUCK_TEST_DATA "/ahl-seasons.json");
+                    else if (line.contains("type=topscorers"))
+                        body = read(PUCK_TEST_DATA "/ahl-skaters.json");
+                    else if (line.contains("type=topgoalies"))
+                        body = read(PUCK_TEST_DATA "/ahl-goalies.json");
+                    socket->write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " +
+                                  QByteArray::number(body.size()) + "\r\nConnection: close\r\n\r\n" + body);
+                    socket->disconnectFromHost();
+                });
+            }
+        });
+
+        QTemporaryDir dir;
+        Backend backend(QUrl::fromLocalFile(dir.path()).toString(), QUrl::fromLocalFile(dir.path()).toString(),
+                        QString("http://127.0.0.1:%1/feed/index.php").arg(server.serverPort()));
+        QVERIFY(backend.ahl().isEmpty());
+        backend.loadAhl();
+        QCOMPARE(backend.ahl()["loading"].toBool(), true);
+        QTRY_COMPARE(backend.ahl()["loading"].toBool(), false);
+
+        const QVariantMap ahl = backend.ahl();
+        QCOMPARE(ahl["failed"].toBool(), false);
+        QCOMPARE(ahl["season"].toString(), QString("2026-27"));
+        QCOMPARE(ahl["skaters"].toList().size(), 3);
+        QCOMPARE(ahl["goalies"].toList().size(), 1);
+        QVERIFY(ahl["updated"].toDateTime().isValid());
+
+        // The players are asked for in the season the first answer named, with
+        // the feed's client code.
+        QVERIFY(requests.join("\n").contains("season_id=94"));
+        QVERIFY(requests.join("\n").contains("client_code=ahl"));
+
+        // Fresh data is kept: asking again within the quarter hour fetches nothing.
+        const int before = requests.size();
+        backend.loadAhl();
+        QTest::qWait(200);
+        QCOMPARE(requests.size(), before);
+    }
+
+    void saysWhenTheAhlCannotBeLoaded()
+    {
+        QTemporaryDir dir;
+        Backend backend(QUrl::fromLocalFile(dir.path()).toString(), QUrl::fromLocalFile(dir.path()).toString(),
+                        QUrl::fromLocalFile(dir.path() + "/feed/index.php").toString());
+        backend.loadAhl();
+        QTRY_COMPARE(backend.ahl()["loading"].toBool(), false);
+        QCOMPARE(backend.ahl()["failed"].toBool(), true);
+        QVERIFY(backend.ahl()["skaters"].toList().isEmpty());
+    }
+
     void themeFallsBack()
     {
         QTemporaryDir dir;
@@ -386,6 +507,7 @@ private slots:
         QCOMPARE(german.translate("Main", "Period %1"), QString("%1. Drittel"));
         QCOMPARE(german.translate("Main", "Power play"), QString("Überzahl"));
         QCOMPARE(german.translate("Main", "Standings"), QString("Tabellen"));
+        QCOMPARE(german.translate("Main", "Skaters"), QString("Feldspieler"));
         QCOMPARE(german.translate("Main", "Top 50 points"), QString("Top 50 Punkte"));
     }
 

@@ -33,13 +33,17 @@ class Backend : public QObject {
     // The statistics center: {east, west, points, goals, assists, goalies, loading,
     // failed, updated}. Each list is empty until it has arrived.
     Q_PROPERTY(QVariantMap stats READ stats NOTIFY statsChanged)
+    // The German players of the AHL: {skaters, goalies, season, loading,
+    // failed, updated}.
+    Q_PROPERTY(QVariantMap ahl READ ahl NOTIFY ahlChanged)
 
 public:
     // The base URLs are swappable so tests can point them at a temp directory.
     // The goalie table comes from the league's statistics service, the rest
-    // from the web API.
+    // from the web API; the AHL's numbers come from its own statistics feed.
     explicit Backend(const QString &baseUrl = "https://api-web.nhle.com/v1",
                      const QString &statsUrl = "https://api.nhle.com/stats/rest/en",
+                     const QString &ahlUrl = "https://lscluster.hockeytech.com/feed/index.php",
                      QObject *parent = nullptr);
 
     QVariantList games() const { return m_games; }
@@ -52,6 +56,7 @@ public:
     QString error() const { return m_error; }
     QVariantMap detail() const { return m_detail; }
     QVariantMap stats() const { return m_stats; }
+    QVariantMap ahl() const { return m_ahl; }
 
     // Reloads what is shown; with nothing loaded yet, the NHL's current day.
     Q_INVOKABLE void refresh();
@@ -66,6 +71,9 @@ public:
     // Loads standings and leaders; unless forced, what arrived in the last
     // five minutes is kept.
     Q_INVOKABLE void loadStats(bool force = false);
+    // Loads the German players of the AHL; unless forced, what arrived in the
+    // last 15 minutes is kept (the feed is large).
+    Q_INVOKABLE void loadAhl(bool force = false);
 
     struct Day {
         QDate date;
@@ -96,15 +104,24 @@ public:
     static QVariantMap parseLeaders(const QByteArray &json);
     static QVariantList parseGoalies(const QByteArray &json);
 
+    // The AHL feed: the season to show (the newest regular season that has
+    // started by `today`), then the players born in Germany.
+    static QVariantMap parseAhlSeason(const QByteArray &json, const QDate &today);
+    static QVariantList parseAhlSkaters(const QByteArray &json);
+    static QVariantList parseAhlGoalies(const QByteArray &json);
+    // The AHL gives the birthplace as "Town, Country"; its country field is empty.
+    static bool bornInGermany(const QString &birthplace);
+
 signals:
     void gamesChanged();
     void loadingChanged();
     void errorChanged();
     void detailChanged();
     void statsChanged();
+    void ahlChanged();
 
 private:
-    enum Kind { Score, Roster, Boxscore, Landing, Standings, Leaders, Goalies };
+    enum Kind { Score, Roster, Boxscore, Landing, Standings, Leaders, Goalies, AhlSeason, AhlSkaters, AhlGoalies };
 
     void load(const QString &path);
     QNetworkReply *get(const QString &url, Kind kind, const QString &key);
@@ -117,9 +134,11 @@ private:
     void updateGermans();
     void requestLanding(qint64 gameId);
     void statsFinished(Kind kind, const QByteArray &body, bool ok);
+    void ahlFinished(Kind kind, const QByteArray &body, bool ok);
+    QString ahlRequest(const QString &query) const;
     void setDetail(qint64 gameId, bool loading, bool failed, const QVariantList &periods = {});
 
-    QString m_baseUrl, m_statsUrl;
+    QString m_baseUrl, m_statsUrl, m_ahlUrl, m_ahlKey;
     QNetworkAccessManager m_network;
     QPointer<QNetworkReply> m_reply;
     QVariantList m_games;
@@ -143,4 +162,7 @@ private:
 
     QVariantMap m_stats;
     bool m_statsFailed = false;
+
+    QVariantMap m_ahl;
+    bool m_ahlFailed = false;
 };

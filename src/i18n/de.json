@@ -82,5 +82,20 @@
   "GAA": "GTS",
   "SO": "SO",
   "Points": "Punkte",
-  "Top 50 points": "Top 50 Punkte"
+  "Top 50 points": "Top 50 Punkte",
+  "AHL": "AHL",
+  "German players in the AHL": "Deutsche Spieler in der AHL",
+  "Season %1": "Saison %1",
+  "Born in Germany": "In Deutschland geboren",
+  "No German players found in the AHL right now.": "Zurzeit keine deutschen Spieler in der AHL gefunden.",
+  "Skaters": "Feldspieler",
+  "G": "T",
+  "A": "A",
+  "+/-": "+/−",
+  "PIM": "SM",
+  "SOG": "Sch",
+  "Age %1": "Alter %1",
+  "The AHL numbers could not be loaded.": "Die AHL-Zahlen konnten nicht geladen werden.",
+  "Press R to try again.": "Drück R, um es erneut zu versuchen.",
+  "Source: the AHL's statistics feed": "Quelle: Statistik-Feed der AHL"
 }

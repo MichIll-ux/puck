@@ -33,8 +33,11 @@ bool isFinal(const QString &state) { return state == "OFF" || state == "FINAL"; 
 
 }  // namespace
 
-Backend::Backend(const QString &baseUrl, const QString &statsUrl, QObject *parent)
-    : QObject(parent), m_baseUrl(baseUrl), m_statsUrl(statsUrl) {
+Backend::Backend(const QString &baseUrl, const QString &statsUrl, const QString &ahlUrl, QObject *parent)
+    : QObject(parent), m_baseUrl(baseUrl), m_statsUrl(statsUrl), m_ahlUrl(ahlUrl),
+      // The key the AHL's own statistics site uses for its public feed; set
+      // PUCK_AHL_KEY to use another.
+      m_ahlKey(qEnvironmentVariable("PUCK_AHL_KEY", "ccb91f29d6744675")) {
     m_refresh.setSingleShot(true);
     connect(&m_refresh, &QTimer::timeout, this, &Backend::refresh);
     connect(&m_network, &QNetworkAccessManager::finished, this, &Backend::finished);
@@ -340,6 +343,164 @@ void Backend::statsFinished(Kind kind, const QByteArray &body, bool ok) {
     emit statsChanged();
 }
 
+namespace {
+
+// The feed answers with plain JSON; some views wrap it in parentheses.
+QJsonObject ahlRoot(QByteArray json) {
+    json = json.trimmed();
+    if (json.startsWith('(') && json.endsWith(')'))
+        json = json.mid(1, json.size() - 2);
+    return QJsonDocument::fromJson(json).object().value("SiteKit").toObject();
+}
+
+int toInt(const QJsonValue &value) { return value.toString().toInt(); }
+
+}  // namespace
+
+bool Backend::bornInGermany(const QString &birthplace) {
+    const QString country = birthplace.section(',', -1).trimmed().toLower();
+    return birthplace.contains(',') && (country == "germany" || country == "deutschland");
+}
+
+QVariantMap Backend::parseAhlSeason(const QByteArray &json, const QDate &today) {
+    QVariantMap best;
+    QDate bestStart;
+    for (const auto &value : ahlRoot(json).value("Seasons").toArray()) {
+        const QJsonObject season = value.toObject();
+        // Regular seasons only: no playoffs, no all-star event.
+        if (season.value("playoff").toString() != "0" || season.value("career").toString() != "1")
+            continue;
+        const QDate start = QDate::fromString(season.value("start_date").toString(), Qt::ISODate);
+        if (!start.isValid() || start > today || (bestStart.isValid() && start < bestStart))
+            continue;
+        bestStart = start;
+        best = {{"id", season.value("season_id").toString()}, {"name", season.value("shortname").toString()}};
+    }
+    return best;
+}
+
+QVariantList Backend::parseAhlSkaters(const QByteArray &json) {
+    struct Row { int points, goals; QString name; QVariantMap data; };
+    QList<Row> rows;
+    for (const auto &value : ahlRoot(json).value("Statviewtype").toArray()) {
+        const QJsonObject player = value.toObject();
+        // The list holds every goalie that dressed, too, with empty lines.
+        if (player.value("position").toString() == "G" || !bornInGermany(player.value("birthtown").toString()))
+            continue;
+        const int goals = toInt(player.value("goals")), points = toInt(player.value("points"));
+        const QString name = player.value("name").toString();
+        rows.append({points, goals, name, QVariantMap{
+            {"id", player.value("player_id").toString()},
+            {"name", name},
+            {"team", player.value("team_name").toString()},
+            {"logo", "https://assets.leaguestat.com/ahl/logos/50x50/" + player.value("team_id").toString() + ".png"},
+            {"position", player.value("position").toString()},
+            {"age", toInt(player.value("age"))},
+            {"gp", toInt(player.value("games_played"))},
+            {"g", goals},
+            {"a", toInt(player.value("assists"))},
+            {"pts", points},
+            {"pm", toInt(player.value("plus_minus"))},
+            {"pim", toInt(player.value("penalty_minutes"))},
+            {"sog", toInt(player.value("shots"))},
+        }});
+    }
+    std::sort(rows.begin(), rows.end(), [](const Row &a, const Row &b) {
+        if (a.points != b.points) return a.points > b.points;
+        if (a.goals != b.goals) return a.goals > b.goals;
+        return a.name < b.name;
+    });
+    QVariantList list;
+    for (const Row &row : rows)
+        list.append(row.data);
+    return list;
+}
+
+QVariantList Backend::parseAhlGoalies(const QByteArray &json) {
+    struct Row { int wins, games; QString name; QVariantMap data; };
+    QList<Row> rows;
+    for (const auto &value : ahlRoot(json).value("Statviewtype").toArray()) {
+        const QJsonObject player = value.toObject();
+        if (!bornInGermany(player.value("birthtown").toString()))
+            continue;
+        const int wins = toInt(player.value("wins")), games = toInt(player.value("games_played"));
+        const QString name = player.value("name").toString();
+        rows.append({wins, games, name, QVariantMap{
+            {"id", player.value("player_id").toString()},
+            {"name", name},
+            {"team", player.value("team_name").toString()},
+            {"logo", "https://assets.leaguestat.com/ahl/logos/50x50/" + player.value("team_id").toString() + ".png"},
+            {"age", toInt(player.value("age"))},
+            {"gp", games},
+            {"w", wins},
+            {"l", toInt(player.value("losses"))},
+            {"otl", toInt(player.value("ot_losses"))},
+            {"svPct", player.value("save_percentage").toString().toDouble()},
+            {"gaa", player.value("goals_against_average").toString().toDouble()},
+            {"so", toInt(player.value("shutouts"))},
+        }});
+    }
+    std::sort(rows.begin(), rows.end(), [](const Row &a, const Row &b) {
+        if (a.wins != b.wins) return a.wins > b.wins;
+        if (a.games != b.games) return a.games > b.games;
+        return a.name < b.name;
+    });
+    QVariantList list;
+    for (const Row &row : rows)
+        list.append(row.data);
+    return list;
+}
+
+QString Backend::ahlRequest(const QString &query) const {
+    return m_ahlUrl + "?" + query + "&key=" + m_ahlKey + "&client_code=ahl&fmt=json";
+}
+
+void Backend::loadAhl(bool force) {
+    if (m_pending.contains("ahl:season") || m_pending.contains("ahl:skaters") || m_pending.contains("ahl:goalies"))
+        return;
+    const QDateTime updated = m_ahl.value("updated").toDateTime();
+    if (!force && updated.isValid() && updated.secsTo(QDateTime::currentDateTime()) < 15 * 60)
+        return;
+
+    m_ahlFailed = false;
+    m_pending.insert("ahl:season");
+    get(ahlRequest("feed=modulekit&view=seasons"), AhlSeason, "ahl:season");
+    m_ahl["loading"] = true;
+    emit ahlChanged();
+}
+
+void Backend::ahlFinished(Kind kind, const QByteArray &body, bool ok) {
+    if (!ok) {
+        m_ahlFailed = true;
+    } else if (kind == AhlSeason) {
+        const QVariantMap season = parseAhlSeason(body, QDate::currentDate());
+        if (season.isEmpty()) {
+            m_ahlFailed = true;
+        } else {
+            m_ahl["season"] = season.value("name");
+            const QString id = season.value("id").toString();
+            m_pending.insert("ahl:skaters");
+            m_pending.insert("ahl:goalies");
+            get(ahlRequest("feed=modulekit&view=statviewtype&type=topscorers&limit=5000&season_id=" + id),
+                AhlSkaters, "ahl:skaters");
+            get(ahlRequest("feed=modulekit&view=statviewtype&type=topgoalies&limit=5000&season_id=" + id),
+                AhlGoalies, "ahl:goalies");
+        }
+    } else if (kind == AhlSkaters) {
+        m_ahl["skaters"] = parseAhlSkaters(body);
+    } else {
+        m_ahl["goalies"] = parseAhlGoalies(body);
+    }
+
+    const bool busy = m_pending.contains("ahl:season") || m_pending.contains("ahl:skaters") ||
+                      m_pending.contains("ahl:goalies");
+    m_ahl["loading"] = busy;
+    m_ahl["failed"] = m_ahlFailed;
+    if (!busy && !m_ahlFailed)
+        m_ahl["updated"] = QDateTime::currentDateTime();
+    emit ahlChanged();
+}
+
 void Backend::refresh() {
     if (m_date.isValid() && !isCurrentDay())
         load("/score/" + m_date.toString(Qt::ISODate));
@@ -443,6 +604,10 @@ void Backend::finished(QNetworkReply *reply) {
             statsFinished(kind, {}, false);
             return;
         }
+        if (kind == AhlSeason || kind == AhlSkaters || kind == AhlGoalies) {
+            ahlFinished(kind, {}, false);
+            return;
+        }
         // A game's goals are asked for by the person looking at them, so a
         // failure is shown there; the next refresh asks again.
         if (kind == Landing && key.section(':', 1).toLongLong() == m_detailId && m_detail.value("periods").toList().isEmpty())
@@ -452,6 +617,10 @@ void Backend::finished(QNetworkReply *reply) {
     const QByteArray body = reply->readAll();
     if (kind == Standings || kind == Leaders || kind == Goalies) {
         statsFinished(kind, body, true);
+        return;
+    }
+    if (kind == AhlSeason || kind == AhlSkaters || kind == AhlGoalies) {
+        ahlFinished(kind, body, true);
         return;
     }
     if (kind == Landing) {
