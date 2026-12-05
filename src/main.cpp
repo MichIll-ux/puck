@@ -16,10 +16,10 @@ int main(int argc, char *argv[]) {
     app.setApplicationName("puck");
     app.setApplicationVersion("0.2.0");
 
-    // Matches the window to puck.desktop, so the compositor (Wayland app_id)
+    // Matches the window to puck-nhl.desktop, so the compositor (Wayland app_id)
     // and the launcher pick up the installed icon.
-    app.setDesktopFileName("puck");
-    app.setWindowIcon(QIcon::fromTheme("puck"));
+    app.setDesktopFileName("puck-nhl");
+    app.setWindowIcon(QIcon::fromTheme("puck-nhl"));
 
     QQuickStyle::setStyle("Material");
 
