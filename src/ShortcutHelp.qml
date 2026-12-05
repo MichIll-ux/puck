@@ -37,6 +37,8 @@ Rectangle {
                     ["← / H", qsTr("Previous day")],
                     ["→ / L", qsTr("Next day")],
                     ["T", qsTr("Current game day")],
+                    ["N", qsTr("Next game day")],
+                    ["↑ ↓ / J K", qsTr("Scroll")],
                     ["Space / R", qsTr("Refresh")],
                     ["?", qsTr("Show or hide shortcuts")],
                     ["Q", qsTr("Quit")]
@@ -46,14 +48,14 @@ Rectangle {
                     Layout.fillWidth: true
                     spacing: 16
                     Rectangle {
-                        Layout.preferredWidth: 96
+                        Layout.preferredWidth: 104
                         Layout.preferredHeight: 26
                         radius: Math.min(4, theme.radius)
                         color: "#26262b"
                         Label {
                             anchors.centerIn: parent
                             text: modelData[0]
-                            color: theme.accent
+                            color: "#f4f4f5"
                             font.bold: true
                         }
                     }

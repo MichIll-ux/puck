@@ -1,0 +1,52 @@
+{
+ "forwards": [
+  {
+   "id": 8484227,
+   "firstName": {
+    "default": "Test"
+   },
+   "lastName": {
+    "default": "Stürmer"
+   },
+   "positionCode": "C",
+   "birthCountry": "DEU"
+  },
+  {
+   "id": 1,
+   "firstName": {
+    "default": "Not"
+   },
+   "lastName": {
+    "default": "German"
+   },
+   "positionCode": "L",
+   "birthCountry": "CAN"
+  }
+ ],
+ "defensemen": [
+  {
+   "id": 2,
+   "firstName": {
+    "default": "Ohne"
+   },
+   "lastName": {
+    "default": "Einsatz"
+   },
+   "positionCode": "D",
+   "birthCountry": "DEU"
+  }
+ ],
+ "goalies": [
+  {
+   "id": 8482137,
+   "firstName": {
+    "default": "Test"
+   },
+   "lastName": {
+    "default": "Torhüter"
+   },
+   "positionCode": "G",
+   "birthCountry": "DEU"
+  }
+ ]
+}

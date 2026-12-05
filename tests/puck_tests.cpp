@@ -1,5 +1,7 @@
 #include <QDir>
 #include <QFile>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QtTest>
@@ -79,6 +81,70 @@ private slots:
         QVERIFY(failed.wait());
         QVERIFY(!backend.error().isEmpty());
         QVERIFY(!backend.loading());
+    }
+
+    void findsTheNextGameDay()
+    {
+        const Backend::Day day = Backend::parse(read(PUCK_TEST_DATA "/score.json"));
+        QCOMPARE(day.nextGameDay, QDate(2026, 12, 5));
+    }
+
+    void picksGermansFromARoster()
+    {
+        const auto germans = Backend::parseGermans(read(PUCK_TEST_DATA "/roster.json"));
+        QCOMPARE(germans.size(), 3);
+        QCOMPARE(germans[0].name, QString("Test Stürmer"));
+        QCOMPARE(germans[1].position, QString("D"));
+        QCOMPARE(germans[2].position, QString("G"));
+    }
+
+    void readsABoxscoreLine()
+    {
+        const QJsonObject box = QJsonDocument::fromJson(read(PUCK_TEST_DATA "/boxscore.json")).object();
+        const QVariantMap skater = Backend::boxscoreLine(box, 8484227);
+        QCOMPARE(skater["goalie"].toBool(), false);
+        QCOMPARE(skater["toi"].toString(), QString("15:46"));
+        const QVariantMap goalie = Backend::boxscoreLine(box, 8482137);
+        QCOMPARE(goalie["goalie"].toBool(), true);
+        QCOMPARE(goalie["saves"].toInt(), 27);
+        QCOMPARE(goalie["shotsAgainst"].toInt(), 29);
+        QCOMPARE(goalie["decision"].toString(), QString("W"));
+        QVERIFY(Backend::boxscoreLine(box, 2).isEmpty());
+    }
+
+    void attachesGermansToEachGame()
+    {
+        QTemporaryDir dir;
+        QDir root(dir.path());
+        root.mkpath("score");
+        root.mkpath("roster/SJS");
+        root.mkpath("roster/NYI");
+        root.mkpath("gamecenter/2026020460");
+        root.mkpath("gamecenter/2");
+        write(dir.path() + "/score/now", read(PUCK_TEST_DATA "/score.json"));
+        write(dir.path() + "/roster/SJS/current", read(PUCK_TEST_DATA "/roster.json"));
+        write(dir.path() + "/roster/NYI/current", "{}");
+        write(dir.path() + "/gamecenter/2026020460/boxscore", read(PUCK_TEST_DATA "/boxscore.json"));
+        write(dir.path() + "/gamecenter/2/boxscore", read(PUCK_TEST_DATA "/boxscore.json"));
+
+        Backend backend(QUrl::fromLocalFile(dir.path()).toString());
+        backend.currentDay();
+        auto statuses = [&](int game) {
+            QStringList list;
+            for (const auto &p : backend.games().value(game).toMap()["germans"].toList())
+                list << p.toMap()["status"].toString();
+            return list;
+        };
+        // Finished game: the skater and goalie played, the defenseman sat out.
+        QTRY_COMPARE(statuses(0), QStringList({"played", "out", "played"}));
+        // Scheduled game: only the roster is known.
+        QCOMPARE(statuses(1), QStringList({"upcoming", "upcoming", "upcoming"}));
+        QTRY_COMPARE(statuses(2), QStringList({"played", "out", "played"}));
+
+        const QVariantMap goalie = backend.games().value(0).toMap()["germans"].toList().value(2).toMap();
+        QCOMPARE(goalie["name"].toString(), QString("Test Torhüter"));
+        QCOMPARE(goalie["team"].toString(), QString("SJS"));
+        QCOMPARE(goalie["saves"].toInt(), 27);
     }
 
     void themeFallsBack()

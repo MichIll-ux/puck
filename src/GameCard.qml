@@ -3,19 +3,22 @@ import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Layouts
 
-// One game: status on top, away team over home team, venue below.
+// One game: status on top, away team over home team, venue and shots below,
+// then the German players of both teams.
 Rectangle {
     id: card
     property var game
 
+    readonly property real u: Qt.application.font.pixelSize
     readonly property bool live: game.state === "LIVE" || game.state === "CRIT"
     readonly property bool done: game.state === "OFF" || game.state === "FINAL"
     readonly property bool started: game.away.score >= 0
 
+    implicitHeight: content.implicitHeight + 28
     radius: theme.radius
     color: "#18181b"
     border.width: live ? 2 : 1
-    border.color: live ? theme.accent : "#26262b"
+    border.color: live ? theme.accent : "#2e2e34"
 
     function periodName(g) {
         if (g.periodType === "OT")
@@ -49,7 +52,10 @@ Rectangle {
         return qsTr("Starts %1").arg(g.start.toLocaleString(Qt.locale(), "ddd " + Qt.locale().timeFormat(Locale.ShortFormat)))
     }
 
+    function number(n) { return Number(n).toLocaleString(Qt.locale(), 'f', 0) }
+
     ColumnLayout {
+        id: content
         anchors.fill: parent
         anchors.margins: 14
         spacing: 8
@@ -58,16 +64,11 @@ Rectangle {
             Layout.fillWidth: true
             spacing: 8
 
+            // A steady mark; the status text beside it says "live" in words.
             Rectangle {
                 visible: card.live
                 width: 8; height: 8; radius: 4
                 color: theme.accent
-                SequentialAnimation on opacity {
-                    running: card.live
-                    loops: Animation.Infinite
-                    NumberAnimation { to: 0.25; duration: 700 }
-                    NumberAnimation { to: 1; duration: 700 }
-                }
             }
             Label {
                 Layout.fillWidth: true
@@ -86,59 +87,72 @@ Rectangle {
                 required property var modelData
                 required property int index
                 readonly property var other: index === 0 ? card.game.home : card.game.away
-                // In a finished game the loser fades back so the winner reads first.
+                // In a finished game the loser steps back in color, not in
+                // opacity, so every text keeps its contrast.
                 readonly property bool lost: card.done && modelData.score < other.score
 
                 Layout.fillWidth: true
                 spacing: 12
-                opacity: lost ? 0.55 : 1
 
                 Image {
                     source: row.modelData.logo
-                    sourceSize.width: 40
-                    sourceSize.height: 40
-                    Layout.preferredWidth: 40
-                    Layout.preferredHeight: 40
+                    sourceSize.width: Math.round(card.u * 2.9)
+                    sourceSize.height: Math.round(card.u * 2.9)
+                    Layout.preferredWidth: Math.round(card.u * 2.9)
+                    Layout.preferredHeight: Math.round(card.u * 2.9)
                     fillMode: Image.PreserveAspectFit
                     asynchronous: true
+                    opacity: row.lost ? 0.6 : 1
                 }
                 Label {
                     text: row.modelData.abbrev
-                    font.pixelSize: 18
+                    font.pixelSize: Math.round(card.u * 1.3)
                     font.bold: true
-                    color: "#f4f4f5"
-                    Layout.preferredWidth: 48
+                    color: row.lost ? "#8a8a91" : "#f4f4f5"
+                    Layout.preferredWidth: Math.round(card.u * 3.4)
                 }
                 Label {
                     Layout.fillWidth: true
                     text: row.modelData.name
-                    color: "#c4c4ca"
+                    color: row.lost ? "#8a8a91" : "#c4c4ca"
                     elide: Text.ElideRight
                 }
                 Label {
-                    visible: card.started && row.modelData.sog >= 0
-                    text: qsTr("%1 SOG").arg(Number(row.modelData.sog).toLocaleString(Qt.locale(), 'f', 0))
-                    color: "#6b6b72"
-                    font.pixelSize: 12
-                }
-                Label {
                     visible: card.started
-                    text: Number(row.modelData.score).toLocaleString(Qt.locale(), 'f', 0)
-                    font.pixelSize: 26
+                    text: card.number(row.modelData.score)
+                    font.pixelSize: Math.round(card.u * 1.85)
                     font.bold: true
-                    color: "#f4f4f5"
+                    // Tabular digits keep 0 and 7 in the same column.
+                    font.features: { "tnum": 1 }
+                    color: row.lost ? "#8a8a91" : "#f4f4f5"
                     horizontalAlignment: Text.AlignRight
-                    Layout.preferredWidth: 36
+                    Layout.preferredWidth: Math.round(card.u * 2.6)
                 }
             }
         }
 
         Label {
             Layout.fillWidth: true
-            text: card.game.venue
-            color: "#6b6b72"
-            font.pixelSize: 12
+            text: {
+                translator.language
+                let parts = [card.game.venue]
+                if (card.started && card.game.away.sog >= 0)
+                    parts.push(qsTr("Shots %1:%2").arg(card.number(card.game.away.sog)).arg(card.number(card.game.home.sog)))
+                return parts.join("  ·  ")
+            }
+            color: "#8a8a91"
+            font.pixelSize: Math.round(card.u * 0.86)
             elide: Text.ElideRight
         }
+
+        GermanPlayers {
+            Layout.fillWidth: true
+            Layout.topMargin: 4
+            visible: card.game.germans.length > 0
+            players: card.game.germans
+        }
+
+        // Rows share the tallest card's height; this keeps the content at the top.
+        Item { Layout.fillHeight: true }
     }
 }

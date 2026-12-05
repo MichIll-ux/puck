@@ -1,3 +1,10 @@
 {
-  "%n games": { "one": "%n game", "other": "%n games" }
+  "%n games": {
+    "one": "%n game",
+    "other": "%n games"
+  },
+  "%n shots": {
+    "one": "%n shot",
+    "other": "%n shots"
+  }
 }

@@ -4,9 +4,11 @@
   "Refresh": "Aktualisieren",
   "Loading games…": "Spiele werden geladen …",
   "Current game day": "Aktueller Spieltag",
-  "%n games": { "one": "%n Spiel", "other": "%n Spiele" },
+  "%n games": {
+    "one": "%n Spiel",
+    "other": "%n Spiele"
+  },
   "Updated %1": "Stand %1",
-  "Press R to try again.": "Mit R erneut versuchen.",
   "No NHL games on this day.": "An diesem Tag gibt es keine NHL-Spiele.",
   "← → change day  ·  T current game day  ·  ? shortcuts": "← → Tag wechseln  ·  T aktueller Spieltag  ·  ? Tastenkürzel",
   "Overtime": "Verlängerung",
@@ -20,10 +22,31 @@
   "Final (SO)": "Endstand n. P.",
   "Final": "Endstand",
   "Starts %1": "Beginn %1",
-  "%1 SOG": "%1 Schüsse",
   "Keyboard shortcuts": "Tastenkürzel",
   "Show or hide shortcuts": "Tastenkürzel ein- oder ausblenden",
   "Quit": "Beenden",
-  "Could not reach the NHL: %1": "Die NHL ist nicht erreichbar: %1",
-  "The NHL sent an answer puck does not understand.": "Die NHL hat eine Antwort geschickt, mit der puck nichts anfangen kann."
+  "The NHL sent an answer puck does not understand.": "Die NHL hat eine Antwort geschickt, mit der puck nichts anfangen kann.",
+  "Puck tries again on its own, or press R.": "Puck versucht es selbst erneut, oder drück R.",
+  "The NHL is not answering right now.": "Die NHL antwortet gerade nicht.",
+  "No connection to the NHL. Check the internet connection.": "Keine Verbindung zur NHL. Prüf die Internetverbindung.",
+  "Next game day: %1": "Nächster Spieltag: %1",
+  "Next game day": "Nächster Spieltag",
+  "Scroll": "Blättern",
+  "Shots %1:%2": "Schüsse %1:%2",
+  "German players": "Deutsche Spieler",
+  "Goalie": "Torhüter",
+  "Defenseman": "Verteidiger",
+  "Forward": "Stürmer",
+  "Not in the lineup": "Nicht im Aufgebot",
+  "Backup, did not play": "Ersatztorhüter, nicht eingesetzt",
+  "%1 of %2 saved": "%1 von %2 gehalten",
+  "Win": "Sieg",
+  "Loss": "Niederlage",
+  "OT loss": "Niederlage n. V./P.",
+  "%1 G, %2 A": "%1 T, %2 A",
+  "%n shots": {
+    "one": "%n Schuss",
+    "other": "%n Schüsse"
+  },
+  "TOI %1": "Eiszeit %1"
 }

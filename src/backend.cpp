@@ -2,7 +2,6 @@
 
 #include <QJsonArray>
 #include <QJsonDocument>
-#include <QJsonObject>
 #include <QNetworkReply>
 #include <QNetworkRequest>
 
@@ -22,6 +21,12 @@ QVariantMap team(const QJsonObject &object) {
         {"sog", object.contains("sog") ? object.value("sog").toInt() : -1},
     };
 }
+
+bool isStarted(const QString &state) {
+    return state == "LIVE" || state == "CRIT" || state == "OFF" || state == "FINAL";
+}
+
+bool isFinal(const QString &state) { return state == "OFF" || state == "FINAL"; }
 
 }  // namespace
 
@@ -53,6 +58,19 @@ Backend::Day Backend::parse(const QByteArray &json) {
     if (!day.date.isValid())
         return day;
 
+    // The week around the day says where the next games are, which skips
+    // breaks such as the All-Star weekend.
+    for (const auto &value : root.value("gameWeek").toArray()) {
+        const QJsonObject entry = value.toObject();
+        const QDate date = QDate::fromString(entry.value("date").toString(), Qt::ISODate);
+        if (date > day.date && entry.value("numberOfGames").toInt() > 0) {
+            day.nextGameDay = date;
+            break;
+        }
+    }
+    if (!day.nextGameDay.isValid())
+        day.nextGameDay = QDate::fromString(root.value("nextDate").toString(), Qt::ISODate);
+
     for (const auto &value : root.value("games").toArray()) {
         const QJsonObject game = value.toObject();
         const QJsonObject clock = game.value("clock").toObject();
@@ -70,10 +88,56 @@ Backend::Day Backend::parse(const QByteArray &json) {
             {"lastPeriodType", game.value("gameOutcome").toObject().value("lastPeriodType").toString()},
             {"away", team(game.value("awayTeam").toObject())},
             {"home", team(game.value("homeTeam").toObject())},
+            {"germans", QVariantList()},
         });
     }
     day.ok = true;
     return day;
+}
+
+QList<Backend::Player> Backend::parseGermans(const QByteArray &json) {
+    QList<Player> players;
+    const QJsonObject root = QJsonDocument::fromJson(json).object();
+    for (const char *group : {"forwards", "defensemen", "goalies"}) {
+        for (const auto &value : root.value(group).toArray()) {
+            const QJsonObject player = value.toObject();
+            if (player.value("birthCountry").toString() != "DEU")
+                continue;
+            players.append({
+                player.value("id").toInt(),
+                player.value("firstName").toObject().value("default").toString() + " " +
+                    player.value("lastName").toObject().value("default").toString(),
+                player.value("positionCode").toString(),
+            });
+        }
+    }
+    return players;
+}
+
+QVariantMap Backend::boxscoreLine(const QJsonObject &boxscore, int playerId) {
+    const QJsonObject stats = boxscore.value("playerByGameStats").toObject();
+    for (const char *side : {"awayTeam", "homeTeam"}) {
+        const QJsonObject team = stats.value(side).toObject();
+        for (const char *group : {"forwards", "defense", "goalies"}) {
+            for (const auto &value : team.value(group).toArray()) {
+                const QJsonObject line = value.toObject();
+                if (line.value("playerId").toInt() != playerId)
+                    continue;
+                return {
+                    {"goalie", QString(group) == "goalies"},
+                    {"goals", line.value("goals").toInt()},
+                    {"assists", line.value("assists").toInt()},
+                    {"plusMinus", line.value("plusMinus").toInt()},
+                    {"shots", line.value("sog").toInt()},
+                    {"toi", line.value("toi").toString()},
+                    {"saves", line.value("saves").toInt()},
+                    {"shotsAgainst", line.value("shotsAgainst").toInt()},
+                    {"decision", line.value("decision").toString()},
+                };
+            }
+        }
+    }
+    return {};
 }
 
 void Backend::refresh() {
@@ -95,17 +159,30 @@ void Backend::nextDay() {
         load("/score/" + m_date.addDays(1).toString(Qt::ISODate));
 }
 
+void Backend::showNextGameDay() {
+    if (m_nextGameDay.isValid())
+        load("/score/" + m_nextGameDay.toString(Qt::ISODate));
+    else
+        nextDay();
+}
+
+QNetworkReply *Backend::get(const QString &path, Kind kind, const QString &key) {
+    QNetworkRequest request(QUrl(m_baseUrl + path));
+    request.setHeader(QNetworkRequest::UserAgentHeader, "puck/0.2");
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+    request.setTransferTimeout(15000);
+    QNetworkReply *reply = m_network.get(request);
+    reply->setProperty("kind", kind);
+    reply->setProperty("key", key);
+    return reply;
+}
+
 void Backend::load(const QString &path) {
     // Paging quickly through days must not let an older answer land last.
     if (m_reply)
         m_reply->abort();
     m_refresh.stop();
-
-    QNetworkRequest request(QUrl(m_baseUrl + path));
-    request.setHeader(QNetworkRequest::UserAgentHeader, "puck/0.1");
-    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
-    request.setTransferTimeout(15000);
-    m_reply = m_network.get(request);
+    m_reply = get(path, Score, {});
 
     if (!m_loading) {
         m_loading = true;
@@ -115,6 +192,32 @@ void Backend::load(const QString &path) {
 
 void Backend::finished(QNetworkReply *reply) {
     reply->deleteLater();
+    const Kind kind = Kind(reply->property("kind").toInt());
+    if (kind == Score) {
+        scoreFinished(reply);
+        return;
+    }
+
+    // Details that fail are simply asked for again on the next refresh; the
+    // scores are what matter, and their errors are shown.
+    const QString key = reply->property("key").toString();
+    m_pending.remove(key);
+    if (reply->error() != QNetworkReply::NoError) {
+        qWarning("puck: %s: %s", qPrintable(key), qPrintable(reply->errorString()));
+        return;
+    }
+    const QByteArray body = reply->readAll();
+    if (kind == Roster) {
+        m_rosters.insert(key.section(':', 1), parseGermans(body));
+    } else {
+        const QJsonObject box = QJsonDocument::fromJson(body).object();
+        if (!box.isEmpty())
+            m_boxscores.insert(key.section(':', 1).toLongLong(), box);
+    }
+    updateGermans();
+}
+
+void Backend::scoreFinished(QNetworkReply *reply) {
     // An aborted or superseded request is not the one being waited for.
     if (reply != m_reply)
         return;
@@ -123,15 +226,19 @@ void Backend::finished(QNetworkReply *reply) {
     emit loadingChanged();
 
     if (reply->error() != QNetworkReply::NoError) {
-        setError(tr("Could not reach the NHL: %1").arg(reply->errorString()));
-        scheduleRefresh();
+        // The technical reason goes to the log; the window says it plainly.
+        qWarning("puck: %s", qPrintable(reply->errorString()));
+        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        setError(status > 0 ? tr("The NHL is not answering right now.")
+                            : tr("No connection to the NHL. Check the internet connection."));
+        m_refresh.start(hasLiveGames() ? 30 * 1000 : 5 * 60 * 1000);
         return;
     }
 
     const Day day = parse(reply->readAll());
     if (!day.ok) {
         setError(tr("The NHL sent an answer puck does not understand."));
-        scheduleRefresh();
+        m_refresh.start(5 * 60 * 1000);
         return;
     }
 
@@ -141,11 +248,76 @@ void Backend::finished(QNetworkReply *reply) {
     if (reply->request().url().path().endsWith("/score/now"))
         m_currentDate = day.date;
     m_date = day.date;
+    m_nextGameDay = day.nextGameDay;
     m_games = day.games;
     m_updated = QDateTime::currentDateTime();
+
+    // Box scores fetched while a game was running are stale now.
+    for (auto it = m_boxscores.begin(); it != m_boxscores.end();) {
+        if (isFinal(it.value().value("gameState").toString()))
+            ++it;
+        else
+            it = m_boxscores.erase(it);
+    }
+
     setError({});
+    updateGermans();
     emit gamesChanged();
     scheduleRefresh();
+}
+
+void Backend::updateGermans() {
+    auto request = [this](const QString &key, const QString &path, Kind kind) {
+        if (m_pending.contains(key))
+            return;
+        m_pending.insert(key);
+        get(path, kind, key);
+    };
+
+    bool changed = false;
+    for (auto &value : m_games) {
+        QVariantMap game = value.toMap();
+        const QString state = game.value("state").toString();
+        const qint64 id = game.value("id").toLongLong();
+        const bool started = isStarted(state);
+
+        QVariantList germans;
+        for (const char *side : {"away", "home"}) {
+            const QString abbrev = game.value(side).toMap().value("abbrev").toString();
+            if (!m_rosters.contains(abbrev)) {
+                request("roster:" + abbrev, "/roster/" + abbrev + "/current", Roster);
+                continue;
+            }
+            for (const Player &player : m_rosters.value(abbrev)) {
+                QVariantMap entry{{"name", player.name}, {"team", abbrev}, {"position", player.position}};
+                if (!started) {
+                    entry["status"] = "upcoming";
+                } else if (!m_boxscores.contains(id)) {
+                    entry["status"] = "loading";
+                    request("box:" + QString::number(id), "/gamecenter/" + QString::number(id) + "/boxscore", Boxscore);
+                } else {
+                    const QVariantMap line = boxscoreLine(m_boxscores.value(id), player.id);
+                    if (line.isEmpty()) {
+                        entry["status"] = "out";
+                    } else {
+                        entry.insert(line);
+                        // A dressed backup goalie has a line with no ice time.
+                        const QString toi = line.value("toi").toString();
+                        entry["status"] = line.value("goalie").toBool() && (toi.isEmpty() || toi == "00:00")
+                                              ? "backup" : "played";
+                    }
+                }
+                germans.append(entry);
+            }
+        }
+        if (game.value("germans").toList() != germans) {
+            game["germans"] = germans;
+            value = game;
+            changed = true;
+        }
+    }
+    if (changed)
+        emit gamesChanged();
 }
 
 void Backend::setError(const QString &error) {

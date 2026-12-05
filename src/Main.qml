@@ -6,7 +6,7 @@ import QtQuick.Layouts
 ApplicationWindow {
     id: win
     width: 960
-    height: 680
+    height: 720
     minimumWidth: 480
     minimumHeight: 420
     visible: true
@@ -18,6 +18,13 @@ ApplicationWindow {
     Material.roundedScale: theme.radius
 
     property bool helpVisible: false
+    // Every size follows the application font, so a larger system font
+    // grows the whole window instead of clipping the cards.
+    readonly property real u: Qt.application.font.pixelSize
+
+    function scrollBy(delta) {
+        scroller.contentY = Math.max(0, Math.min(scroller.contentHeight - scroller.height, scroller.contentY + delta))
+    }
 
     Shortcut { sequence: "?"; context: Qt.ApplicationShortcut; onActivated: win.helpVisible = !win.helpVisible }
     Shortcut { sequence: "Esc"; context: Qt.ApplicationShortcut; enabled: win.helpVisible; onActivated: win.helpVisible = false }
@@ -26,6 +33,11 @@ ApplicationWindow {
     Shortcut { sequences: ["Left", "H"]; context: Qt.ApplicationShortcut; onActivated: backend.previousDay() }
     Shortcut { sequences: ["Right", "L"]; context: Qt.ApplicationShortcut; onActivated: backend.nextDay() }
     Shortcut { sequence: "T"; context: Qt.ApplicationShortcut; onActivated: backend.currentDay() }
+    Shortcut { sequence: "N"; context: Qt.ApplicationShortcut; onActivated: backend.showNextGameDay() }
+    Shortcut { sequences: ["Down", "J"]; context: Qt.ApplicationShortcut; onActivated: win.scrollBy(win.u * 6) }
+    Shortcut { sequences: ["Up", "K"]; context: Qt.ApplicationShortcut; onActivated: win.scrollBy(-win.u * 6) }
+    Shortcut { sequence: "PgDown"; context: Qt.ApplicationShortcut; onActivated: win.scrollBy(scroller.height * 0.9) }
+    Shortcut { sequence: "PgUp"; context: Qt.ApplicationShortcut; onActivated: win.scrollBy(-scroller.height * 0.9) }
 
     // Right-to-left languages mirror the window; the Translator sets the
     // application's layout direction.
@@ -39,21 +51,34 @@ ApplicationWindow {
             anchors.margins: 20
             spacing: 16
 
+            // Previous and next sit together before the date, so they stay
+            // put while the date's length changes.
             RowLayout {
                 Layout.fillWidth: true
-                spacing: 8
+                spacing: 4
 
                 ToolButton {
-                    text: "‹"
-                    font.pixelSize: 28
+                    icon.source: "qrc:/chevron-left.svg"
+                    icon.color: "#c4c4ca"
                     enabled: !!backend.date
                     onClicked: backend.previousDay()
+                    Accessible.name: qsTr("Previous day")
                     ToolTip.visible: hovered
                     ToolTip.text: qsTr("Previous day")
+                }
+                ToolButton {
+                    icon.source: "qrc:/chevron-right.svg"
+                    icon.color: "#c4c4ca"
+                    enabled: !!backend.date
+                    onClicked: backend.nextDay()
+                    Accessible.name: qsTr("Next day")
+                    ToolTip.visible: hovered
+                    ToolTip.text: qsTr("Next day")
                 }
 
                 ColumnLayout {
                     Layout.fillWidth: true
+                    Layout.leftMargin: 8
                     spacing: 2
 
                     Label {
@@ -66,7 +91,7 @@ ApplicationWindow {
                                 ? backend.date.toLocaleDateString(Qt.locale(), Locale.LongFormat)
                                 : qsTr("Loading games…")
                         }
-                        font.pixelSize: 24
+                        font.pixelSize: Math.round(win.u * 1.7)
                         font.bold: true
                         elide: Text.ElideRight
                         color: "#f4f4f5"
@@ -92,25 +117,17 @@ ApplicationWindow {
                 BusyIndicator {
                     running: backend.loading
                     visible: running
-                    Layout.preferredWidth: 32
-                    Layout.preferredHeight: 32
+                    Layout.preferredWidth: win.u * 2.3
+                    Layout.preferredHeight: win.u * 2.3
                 }
 
                 ToolButton {
                     icon.source: "qrc:/refresh.svg"
                     icon.color: "#c4c4ca"
                     onClicked: backend.refresh()
+                    Accessible.name: qsTr("Refresh")
                     ToolTip.visible: hovered
                     ToolTip.text: qsTr("Refresh")
-                }
-
-                ToolButton {
-                    text: "›"
-                    font.pixelSize: 28
-                    enabled: !!backend.date
-                    onClicked: backend.nextDay()
-                    ToolTip.visible: hovered
-                    ToolTip.text: qsTr("Next day")
                 }
             }
 
@@ -127,49 +144,92 @@ ApplicationWindow {
                     id: errorLabel
                     anchors.fill: parent
                     anchors.margins: 10
-                    text: backend.error + "  " + qsTr("Press R to try again.")
+                    text: backend.error + " " + qsTr("Puck tries again on its own, or press R.")
                     wrapMode: Text.Wrap
                     color: "#f4f4f5"
                 }
             }
 
-            GridView {
-                id: grid
+            Item {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                clip: true
 
-                readonly property int columns: Math.max(1, Math.floor(width / 420))
-                cellWidth: Math.floor(width / columns)
-                cellHeight: 176
-                model: backend.games
-                boundsBehavior: Flickable.StopAtBounds
-                ScrollBar.vertical: ScrollBar {}
+                // Cards in a row share the height of the tallest, so a game with
+                // German players makes its neighbour grow rather than overlap.
+                Flickable {
+                    id: scroller
+                    anchors.fill: parent
+                    clip: true
+                    contentWidth: width
+                    contentHeight: cards.implicitHeight
+                    boundsBehavior: Flickable.StopAtBounds
+                    ScrollBar.vertical: ScrollBar {}
 
-                delegate: Item {
-                    width: grid.cellWidth
-                    height: grid.cellHeight
-                    GameCard {
-                        anchors.fill: parent
-                        anchors.margins: 6
-                        game: modelData
+                    GridLayout {
+                        id: cards
+                        width: scroller.width
+                        columns: Math.max(1, Math.floor(width / 420))
+                        rowSpacing: 12
+                        columnSpacing: 12
+
+                        Repeater {
+                            model: backend.games
+                            GameCard {
+                                required property var modelData
+                                game: modelData
+                                Layout.fillWidth: true
+                                Layout.fillHeight: true
+                                Layout.preferredWidth: (cards.width - (cards.columns - 1) * cards.columnSpacing) / cards.columns
+                            }
+                        }
                     }
                 }
 
-                Label {
+                // An empty day points to the next one with games.
+                ColumnLayout {
                     anchors.centerIn: parent
-                    visible: grid.count === 0 && !!backend.date && !backend.loading
-                    text: qsTr("No NHL games on this day.")
-                    color: "#9a9aa0"
-                    font.pixelSize: 18
+                    visible: backend.games.length === 0 && !!backend.date && !backend.loading
+                    spacing: 12
+
+                    Label {
+                        Layout.alignment: Qt.AlignHCenter
+                        text: qsTr("No NHL games on this day.")
+                        color: "#9a9aa0"
+                        font.pixelSize: Math.round(win.u * 1.3)
+                    }
+                    Button {
+                        Layout.alignment: Qt.AlignHCenter
+                        visible: !!backend.nextGameDay
+                        // The one action on an empty day, filled with the accent.
+                        // Material's own fill doesn't show here, so it is drawn.
+                        id: nextButton
+                        leftPadding: 20
+                        rightPadding: 20
+                        Material.foreground: theme.accentForeground
+                        background: Rectangle {
+                            implicitHeight: 40
+                            radius: Math.min(4, theme.radius)
+                            color: nextButton.down ? Qt.darker(theme.accent, 1.25)
+                                 : nextButton.hovered || nextButton.visualFocus ? Qt.lighter(theme.accent, 1.1)
+                                 : theme.accent
+                        }
+                        text: {
+                            translator.language
+                            return backend.nextGameDay
+                                ? qsTr("Next game day: %1").arg(backend.nextGameDay.toLocaleDateString(Qt.locale(), "ddd d. MMM"))
+                                : ""
+                        }
+                        onClicked: backend.showNextGameDay()
+                    }
                 }
+
             }
 
             Label {
                 Layout.fillWidth: true
                 text: qsTr("← → change day  ·  T current game day  ·  ? shortcuts")
-                color: "#6b6b72"
-                font.pixelSize: 12
+                color: "#8a8a91"
+                font.pixelSize: Math.round(win.u * 0.86)
                 horizontalAlignment: Text.AlignHCenter
                 elide: Text.ElideRight
             }
