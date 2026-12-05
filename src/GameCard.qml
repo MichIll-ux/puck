@@ -8,6 +8,8 @@ import QtQuick.Layouts
 Rectangle {
     id: card
     property var game
+    // A game that has started has goals to show; a click or Enter opens them.
+    signal clicked()
 
     readonly property real u: Qt.application.font.pixelSize
     readonly property bool live: game.state === "LIVE" || game.state === "CRIT"
@@ -17,8 +19,25 @@ Rectangle {
     implicitHeight: content.implicitHeight + 28
     radius: theme.radius
     color: "#18181b"
-    border.width: live ? 2 : 1
-    border.color: live ? theme.accent : "#2e2e34"
+    border.width: live || activeFocus ? 2 : 1
+    border.color: live || activeFocus ? theme.accent
+                : hover.hovered && started ? "#4a4a52" : "#2e2e34"
+
+    activeFocusOnTab: started
+    Accessible.role: Accessible.Button
+    Accessible.name: game.away.abbrev + " " + game.home.abbrev
+    Accessible.onPressAction: if (started) clicked()
+    Keys.onReturnPressed: if (started) clicked()
+    Keys.onEnterPressed: if (started) clicked()
+
+    HoverHandler {
+        id: hover
+        cursorShape: card.started ? Qt.PointingHandCursor : Qt.ArrowCursor
+    }
+    TapHandler {
+        enabled: card.started
+        onTapped: card.clicked()
+    }
 
     function periodName(g) {
         if (g.periodType === "OT")

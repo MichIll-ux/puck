@@ -7,6 +7,9 @@
         <file alias="chevron-left.svg">chevron-left.svg</file>
         <file alias="chevron-right.svg">chevron-right.svg</file>
         <file alias="GermanPlayers.qml">GermanPlayers.qml</file>
+        <file alias="GameDetail.qml">GameDetail.qml</file>
+        <file alias="StatsCenter.qml">StatsCenter.qml</file>
+        <file alias="stats.svg">stats.svg</file>
         <file alias="i18n/en.json">i18n/en.json</file>
         <file alias="i18n/de.json">i18n/de.json</file>
     </qresource>

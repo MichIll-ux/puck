@@ -40,6 +40,9 @@ Rectangle {
                     ["N", qsTr("Next game day")],
                     ["↑ ↓ / J K", qsTr("Scroll")],
                     ["Space / R", qsTr("Refresh")],
+                    ["Enter", qsTr("Show the goals of a game")],
+                    ["S", qsTr("Statistics")],
+                    ["Esc", qsTr("Close")],
                     ["?", qsTr("Show or hide shortcuts")],
                     ["Q", qsTr("Quit")]
                 ]

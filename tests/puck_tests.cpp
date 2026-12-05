@@ -147,6 +147,167 @@ private slots:
         QCOMPARE(goalie["saves"].toInt(), 27);
     }
 
+    void readsTheGoalsOfAGame()
+    {
+        const QJsonObject landing = QJsonDocument::fromJson(read(PUCK_TEST_DATA "/landing.json")).object();
+        const QVariantList periods = Backend::parseScoring(landing);
+        QCOMPARE(periods.size(), 3);
+
+        const QVariantList first = periods[0].toMap()["goals"].toList();
+        QCOMPARE(first.size(), 1);
+        const QVariantMap opener = first[0].toMap();
+        QCOMPARE(opener["scorer"].toString(), QString("E. Heineman"));
+        QCOMPARE(opener["team"].toString(), QString("NYI"));
+        QCOMPARE(opener["assists"].toStringList(), QStringList({"L. Stanley", "M. Barzal"}));
+        QCOMPARE(opener["time"].toString(), QString("08:22"));
+        QCOMPARE(opener["away"].toInt(), 0);
+        QCOMPARE(opener["home"].toInt(), 1);
+
+        const QVariantList second = periods[1].toMap()["goals"].toList();
+        QCOMPARE(second.size(), 3);
+        QCOMPARE(second[1].toMap()["strength"].toString(), QString("pp"));
+        QCOMPARE(periods[1].toMap()["number"].toInt(), 2);
+        QCOMPARE(periods[2].toMap()["type"].toString(), QString("REG"));
+
+        QVERIFY(Backend::parseScoring({}).isEmpty());
+    }
+
+    void showsTheGoalsOfAnOpenedGame()
+    {
+        QTemporaryDir dir;
+        QDir(dir.path()).mkpath("gamecenter/2026020460");
+        write(dir.path() + "/gamecenter/2026020460/landing", read(PUCK_TEST_DATA "/landing.json"));
+
+        Backend backend(QUrl::fromLocalFile(dir.path()).toString());
+        QSignalSpy changed(&backend, &Backend::detailChanged);
+        QVERIFY(backend.detail().isEmpty());
+
+        backend.showDetail(2026020460);
+        QCOMPARE(backend.detail()["loading"].toBool(), true);
+        QTRY_COMPARE(backend.detail()["loading"].toBool(), false);
+        QCOMPARE(backend.detail()["failed"].toBool(), false);
+        QCOMPARE(backend.detail()["periods"].toList().size(), 3);
+
+        backend.closeDetail();
+        QVERIFY(backend.detail().isEmpty());
+    }
+
+    void saysWhenTheGoalsCannotBeLoaded()
+    {
+        QTemporaryDir dir;
+        Backend backend(QUrl::fromLocalFile(dir.path()).toString());
+        backend.showDetail(7);
+        QTRY_COMPARE(backend.detail()["failed"].toBool(), true);
+        QCOMPARE(backend.detail()["loading"].toBool(), false);
+    }
+
+    void readsTheStandings()
+    {
+        const QVariantMap standings = Backend::parseStandings(read(PUCK_TEST_DATA "/standings.json"));
+        QVERIFY(standings["ok"].toBool());
+        QCOMPARE(standings["season"].toLongLong(), 20262027LL);
+
+        auto abbrevs = [](const QVariantList &rows) {
+            QStringList list;
+            for (const auto &row : rows)
+                list << row.toMap()["abbrev"].toString();
+            return list;
+        };
+        const QVariantList east = standings["east"].toList(), west = standings["west"].toList();
+        // Best team of the conference first.
+        QCOMPARE(abbrevs(east), QStringList({"CAR", "NJD", "BOS", "MTL"}));
+        QCOMPARE(abbrevs(west), QStringList({"MIN", "DAL", "UTA", "STL"}));
+
+        const QVariantMap leader = east[0].toMap();
+        QCOMPARE(leader["rank"].toInt(), 1);
+        QVERIFY(leader["logo"].toString().endsWith("CAR_dark.svg"));
+        QCOMPARE(leader["pts"].toInt(), leader["w"].toInt() * 2 + leader["otl"].toInt());
+        // Division leaders and the two wildcards play on; the third wildcard does not.
+        QCOMPARE(leader["playoff"].toBool(), true);
+        QCOMPARE(west[1].toMap()["playoff"].toBool(), true);
+        QCOMPARE(west[3].toMap()["playoff"].toBool(), false);
+
+        QVERIFY(!Backend::parseStandings("{}")["ok"].toBool());
+    }
+
+    void readsTheLeaders()
+    {
+        const QVariantMap leaders = Backend::parseLeaders(read(PUCK_TEST_DATA "/leaders.json"));
+        const QVariantList goals = leaders["goals"].toList();
+        QCOMPARE(goals.size(), 8);
+        QCOMPARE(goals[0].toMap()["rank"].toInt(), 1);
+        QCOMPARE(goals[0].toMap()["value"].toInt(), 27);
+        QVERIFY(!goals[0].toMap()["name"].toString().isEmpty());
+        QCOMPARE(leaders["assists"].toList().size(), 8);
+        const QVariantList points = leaders["points"].toList();
+        QCOMPARE(points.size(), 8);
+        QVERIFY(points[0].toMap()["value"].toInt() > goals[0].toMap()["value"].toInt());
+
+        // Equal values share a place; the next one skips, as in any table.
+        const QVariantMap tied = Backend::parseLeaders(
+            R"({"goals":[{"value":5},{"value":5},{"value":4}]})");
+        const QVariantList ranks = tied["goals"].toList();
+        QCOMPARE(ranks[0].toMap()["rank"].toInt(), 1);
+        QCOMPARE(ranks[1].toMap()["rank"].toInt(), 1);
+        QCOMPARE(ranks[2].toMap()["rank"].toInt(), 3);
+    }
+
+    void readsTheGoalies()
+    {
+        const QVariantList goalies = Backend::parseGoalies(read(PUCK_TEST_DATA "/goalies.json"));
+        QCOMPARE(goalies.size(), 4);
+        const QVariantMap first = goalies[0].toMap();
+        QCOMPARE(first["rank"].toInt(), 1);
+        QCOMPARE(first["name"].toString(), QString("Jesper Wallstedt"));
+        QCOMPARE(first["team"].toString(), QString("MIN"));
+        QCOMPARE(first["w"].toInt(), 18);
+        QVERIFY(first["svPct"].toDouble() > 0.9);
+
+        // Traded in mid-season: the team he plays for now.
+        const QVariantList traded = Backend::parseGoalies(
+            R"({"data":[{"goalieFullName":"A B","teamAbbrevs":"NSH,TBL"}]})");
+        QCOMPARE(traded[0].toMap()["team"].toString(), QString("TBL"));
+    }
+
+    void loadsTheStatisticsCenter()
+    {
+        QTemporaryDir dir;
+        QDir root(dir.path());
+        root.mkpath("api/standings");
+        root.mkpath("api/skater-stats-leaders");
+        root.mkpath("stats/goalie");
+        write(dir.path() + "/api/standings/now", read(PUCK_TEST_DATA "/standings.json"));
+        write(dir.path() + "/api/skater-stats-leaders/current", read(PUCK_TEST_DATA "/leaders.json"));
+        write(dir.path() + "/stats/goalie/summary", read(PUCK_TEST_DATA "/goalies.json"));
+
+        Backend backend(QUrl::fromLocalFile(dir.path() + "/api").toString(),
+                        QUrl::fromLocalFile(dir.path() + "/stats").toString());
+        QVERIFY(backend.stats().isEmpty());
+        backend.loadStats();
+        QCOMPARE(backend.stats()["loading"].toBool(), true);
+        // The goalies are asked for only once the standings name the season.
+        QTRY_COMPARE(backend.stats()["loading"].toBool(), false);
+        const QVariantMap stats = backend.stats();
+        QCOMPARE(stats["failed"].toBool(), false);
+        QCOMPARE(stats["east"].toList().size(), 4);
+        QCOMPARE(stats["west"].toList().size(), 4);
+        QCOMPARE(stats["goals"].toList().size(), 8);
+        QCOMPARE(stats["assists"].toList().size(), 8);
+        QCOMPARE(stats["points"].toList().size(), 8);
+        QCOMPARE(stats["goalies"].toList().size(), 4);
+        QVERIFY(stats["updated"].toDateTime().isValid());
+    }
+
+    void saysWhenTheStatisticsCannotBeLoaded()
+    {
+        QTemporaryDir dir;
+        Backend backend(QUrl::fromLocalFile(dir.path()).toString(), QUrl::fromLocalFile(dir.path()).toString());
+        backend.loadStats();
+        QTRY_COMPARE(backend.stats()["loading"].toBool(), false);
+        QCOMPARE(backend.stats()["failed"].toBool(), true);
+        QVERIFY(backend.stats()["east"].toList().isEmpty());
+    }
+
     void themeFallsBack()
     {
         QTemporaryDir dir;
@@ -223,6 +384,9 @@ private slots:
         QCOMPARE(german.translate("Main", "%n games", nullptr, 1), QString("%n Spiel"));
         QCOMPARE(german.translate("Main", "%n games", nullptr, 4), QString("%n Spiele"));
         QCOMPARE(german.translate("Main", "Period %1"), QString("%1. Drittel"));
+        QCOMPARE(german.translate("Main", "Power play"), QString("Überzahl"));
+        QCOMPARE(german.translate("Main", "Standings"), QString("Tabellen"));
+        QCOMPARE(german.translate("Main", "Top 50 points"), QString("Top 50 Punkte"));
     }
 
 private:

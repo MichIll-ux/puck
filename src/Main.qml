@@ -18,6 +18,51 @@ ApplicationWindow {
     Material.roundedScale: theme.radius
 
     property bool helpVisible: false
+    readonly property var emptyGame: ({away: {abbrev: "", score: -1}, home: {abbrev: "", score: -1}})
+    // The game whose goals are open, 0 for none. The game itself is looked up
+    // in the loaded games, so the view follows a live game's score.
+    property double detailId: 0
+    readonly property var detailGame: {
+        if (detailId === 0)
+            return undefined
+        for (const g of backend.games) {
+            if (g.id === detailId)
+                return g
+        }
+        return undefined
+    }
+
+    // The statistics center covers the window like the goals do; opening
+    // one closes the other.
+    property bool statsVisible: false
+
+    function openStats() {
+        closeDetail()
+        statsVisible = true
+        backend.loadStats()
+    }
+
+    function closeStats() { statsVisible = false }
+
+    function openDetail(id) {
+        statsVisible = false
+        detailId = id
+        backend.showDetail(id)
+    }
+
+    function closeDetail() {
+        detailId = 0
+        backend.closeDetail()
+    }
+
+    // Paging to another day leaves the game behind.
+    Connections {
+        target: backend
+        function onGamesChanged() {
+            if (win.detailId !== 0 && !win.detailGame)
+                win.closeDetail()
+        }
+    }
     // Every size follows the application font, so a larger system font
     // grows the whole window instead of clipping the cards.
     readonly property real u: Qt.application.font.pixelSize
@@ -27,17 +72,60 @@ ApplicationWindow {
     }
 
     Shortcut { sequence: "?"; context: Qt.ApplicationShortcut; onActivated: win.helpVisible = !win.helpVisible }
-    Shortcut { sequence: "Esc"; context: Qt.ApplicationShortcut; enabled: win.helpVisible; onActivated: win.helpVisible = false }
+    Shortcut {
+        sequence: "Esc"
+        context: Qt.ApplicationShortcut
+        enabled: win.helpVisible || win.detailId !== 0 || win.statsVisible
+        onActivated: {
+            if (win.helpVisible)
+                win.helpVisible = false
+            else if (win.statsVisible)
+                win.closeStats()
+            else
+                win.closeDetail()
+        }
+    }
     Shortcut { sequence: "Q"; context: Qt.ApplicationShortcut; onActivated: Qt.quit() }
-    Shortcut { sequences: ["Space", "R"]; context: Qt.ApplicationShortcut; onActivated: backend.refresh() }
-    Shortcut { sequences: ["Left", "H"]; context: Qt.ApplicationShortcut; onActivated: backend.previousDay() }
-    Shortcut { sequences: ["Right", "L"]; context: Qt.ApplicationShortcut; onActivated: backend.nextDay() }
-    Shortcut { sequence: "T"; context: Qt.ApplicationShortcut; onActivated: backend.currentDay() }
-    Shortcut { sequence: "N"; context: Qt.ApplicationShortcut; onActivated: backend.showNextGameDay() }
-    Shortcut { sequences: ["Down", "J"]; context: Qt.ApplicationShortcut; onActivated: win.scrollBy(win.u * 6) }
-    Shortcut { sequences: ["Up", "K"]; context: Qt.ApplicationShortcut; onActivated: win.scrollBy(-win.u * 6) }
-    Shortcut { sequence: "PgDown"; context: Qt.ApplicationShortcut; onActivated: win.scrollBy(scroller.height * 0.9) }
-    Shortcut { sequence: "PgUp"; context: Qt.ApplicationShortcut; onActivated: win.scrollBy(-scroller.height * 0.9) }
+    Shortcut { sequence: "S"; context: Qt.ApplicationShortcut; onActivated: win.statsVisible ? win.closeStats() : win.openStats() }
+    // With the statistics open, the keys act on them: refresh reloads them,
+    // left and right change the tab, up and down scroll the list.
+    Shortcut {
+        sequences: ["Space", "R"]
+        context: Qt.ApplicationShortcut
+        onActivated: win.statsVisible ? backend.loadStats(true) : backend.refresh()
+    }
+    Shortcut {
+        sequences: ["Left", "H"]
+        context: Qt.ApplicationShortcut
+        onActivated: win.statsVisible ? stats.step(-1) : backend.previousDay()
+    }
+    Shortcut {
+        sequences: ["Right", "L"]
+        context: Qt.ApplicationShortcut
+        onActivated: win.statsVisible ? stats.step(1) : backend.nextDay()
+    }
+    Shortcut { sequence: "T"; context: Qt.ApplicationShortcut; enabled: !win.statsVisible; onActivated: backend.currentDay() }
+    Shortcut { sequence: "N"; context: Qt.ApplicationShortcut; enabled: !win.statsVisible; onActivated: backend.showNextGameDay() }
+    Shortcut {
+        sequences: ["Down", "J"]
+        context: Qt.ApplicationShortcut
+        onActivated: win.statsVisible ? stats.scrollBy(win.u * 6) : win.scrollBy(win.u * 6)
+    }
+    Shortcut {
+        sequences: ["Up", "K"]
+        context: Qt.ApplicationShortcut
+        onActivated: win.statsVisible ? stats.scrollBy(-win.u * 6) : win.scrollBy(-win.u * 6)
+    }
+    Shortcut {
+        sequence: "PgDown"
+        context: Qt.ApplicationShortcut
+        onActivated: win.statsVisible ? stats.scrollBy(win.height * 0.7) : win.scrollBy(scroller.height * 0.9)
+    }
+    Shortcut {
+        sequence: "PgUp"
+        context: Qt.ApplicationShortcut
+        onActivated: win.statsVisible ? stats.scrollBy(-win.height * 0.7) : win.scrollBy(-scroller.height * 0.9)
+    }
 
     // Right-to-left languages mirror the window; the Translator sets the
     // application's layout direction.
@@ -122,6 +210,14 @@ ApplicationWindow {
                 }
 
                 ToolButton {
+                    icon.source: "qrc:/stats.svg"
+                    icon.color: "#c4c4ca"
+                    onClicked: win.openStats()
+                    Accessible.name: qsTr("Statistics")
+                    ToolTip.visible: hovered
+                    ToolTip.text: qsTr("Statistics")
+                }
+                ToolButton {
                     icon.source: "qrc:/refresh.svg"
                     icon.color: "#c4c4ca"
                     onClicked: backend.refresh()
@@ -177,6 +273,7 @@ ApplicationWindow {
                             GameCard {
                                 required property var modelData
                                 game: modelData
+                                onClicked: win.openDetail(modelData.id)
                                 Layout.fillWidth: true
                                 Layout.fillHeight: true
                                 Layout.preferredWidth: (cards.width - (cards.columns - 1) * cards.columnSpacing) / cards.columns
@@ -233,6 +330,24 @@ ApplicationWindow {
                 horizontalAlignment: Text.AlignHCenter
                 elide: Text.ElideRight
             }
+        }
+
+        GameDetail {
+            anchors.fill: parent
+            visible: !!win.detailGame
+            // Only built while a game is open, so it never reads a missing one.
+            game: win.detailGame ? win.detailGame : emptyGame
+            info: backend.detail
+            onClose: win.closeDetail()
+        }
+
+        StatsCenter {
+            id: stats
+            anchors.fill: parent
+            visible: win.statsVisible
+            stats: backend.stats
+            onClose: win.closeStats()
+            onRefresh: backend.loadStats(true)
         }
 
         ShortcutHelp {

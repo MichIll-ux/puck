@@ -27,10 +27,20 @@ class Backend : public QObject {
     Q_PROPERTY(QDateTime updated READ updated NOTIFY gamesChanged)
     Q_PROPERTY(bool loading READ loading NOTIFY loadingChanged)
     Q_PROPERTY(QString error READ error NOTIFY errorChanged)
+    // The goals of the game whose detail view is open: {id, loading, failed,
+    // periods}, empty while none is open.
+    Q_PROPERTY(QVariantMap detail READ detail NOTIFY detailChanged)
+    // The statistics center: {east, west, points, goals, assists, goalies, loading,
+    // failed, updated}. Each list is empty until it has arrived.
+    Q_PROPERTY(QVariantMap stats READ stats NOTIFY statsChanged)
 
 public:
-    // The base URL is swappable so tests can point it at a temp directory.
-    explicit Backend(const QString &baseUrl = "https://api-web.nhle.com/v1", QObject *parent = nullptr);
+    // The base URLs are swappable so tests can point them at a temp directory.
+    // The goalie table comes from the league's statistics service, the rest
+    // from the web API.
+    explicit Backend(const QString &baseUrl = "https://api-web.nhle.com/v1",
+                     const QString &statsUrl = "https://api.nhle.com/stats/rest/en",
+                     QObject *parent = nullptr);
 
     QVariantList games() const { return m_games; }
     QDate date() const { return m_date; }
@@ -40,6 +50,8 @@ public:
     QDateTime updated() const { return m_updated; }
     bool loading() const { return m_loading; }
     QString error() const { return m_error; }
+    QVariantMap detail() const { return m_detail; }
+    QVariantMap stats() const { return m_stats; }
 
     // Reloads what is shown; with nothing loaded yet, the NHL's current day.
     Q_INVOKABLE void refresh();
@@ -47,6 +59,13 @@ public:
     Q_INVOKABLE void previousDay();
     Q_INVOKABLE void nextDay();
     Q_INVOKABLE void showNextGameDay();
+    // Opens the goals of one game; a live game is fetched again on every
+    // refresh until closeDetail().
+    Q_INVOKABLE void showDetail(qint64 gameId);
+    Q_INVOKABLE void closeDetail();
+    // Loads standings and leaders; unless forced, what arrived in the last
+    // five minutes is kept.
+    Q_INVOKABLE void loadStats(bool force = false);
 
     struct Day {
         QDate date;
@@ -67,17 +86,28 @@ public:
     static QList<Player> parseGermans(const QByteArray &json);
     // One player's line from a box score, empty when he did not dress.
     static QVariantMap boxscoreLine(const QJsonObject &boxscore, int playerId);
+    // The scoring summary of a game's landing page: one entry per period that
+    // had goals, each with its goals in order, scorer and assists included.
+    static QVariantList parseScoring(const QJsonObject &landing);
+
+    // Both conferences of the standings, best team first, with the season.
+    static QVariantMap parseStandings(const QByteArray &json);
+    // The skater leaders: {goals, assists, points}, ties sharing a rank.
+    static QVariantMap parseLeaders(const QByteArray &json);
+    static QVariantList parseGoalies(const QByteArray &json);
 
 signals:
     void gamesChanged();
     void loadingChanged();
     void errorChanged();
+    void detailChanged();
+    void statsChanged();
 
 private:
-    enum Kind { Score, Roster, Boxscore };
+    enum Kind { Score, Roster, Boxscore, Landing, Standings, Leaders, Goalies };
 
     void load(const QString &path);
-    QNetworkReply *get(const QString &path, Kind kind, const QString &key);
+    QNetworkReply *get(const QString &url, Kind kind, const QString &key);
     void finished(QNetworkReply *reply);
     void scoreFinished(QNetworkReply *reply);
     void setError(const QString &error);
@@ -85,8 +115,11 @@ private:
     // Fills in each game's German players from what is cached and asks for
     // whatever rosters and box scores are still missing.
     void updateGermans();
+    void requestLanding(qint64 gameId);
+    void statsFinished(Kind kind, const QByteArray &body, bool ok);
+    void setDetail(qint64 gameId, bool loading, bool failed, const QVariantList &periods = {});
 
-    QString m_baseUrl;
+    QString m_baseUrl, m_statsUrl;
     QNetworkAccessManager m_network;
     QPointer<QNetworkReply> m_reply;
     QVariantList m_games;
@@ -102,4 +135,12 @@ private:
     QHash<QString, QList<Player>> m_rosters;
     QHash<qint64, QJsonObject> m_boxscores;
     QSet<QString> m_pending;
+
+    // Goals of finished games never change either.
+    QHash<qint64, QVariantList> m_scoring;
+    qint64 m_detailId = 0;
+    QVariantMap m_detail;
+
+    QVariantMap m_stats;
+    bool m_statsFailed = false;
 };

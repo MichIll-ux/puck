@@ -12,21 +12,36 @@ the box score: goals, assists, plus-minus, shots, and ice time for skaters;
 saves and the decision for goalies; or that they sat out. The API publishes
 the country of birth, not the nationality, so "German" means born in Germany.
 
+Click a game that has started (or focus it with Tab and press Enter) to see
+its goals period by period: scorer, assists, time, the score after each goal,
+and whether it was a power play, short-handed, empty-net or penalty-shot goal.
+A running game's goals refresh with the scores.
+
+The statistics center (S, or the bars in the header) has five tabs: both
+conference tables with a mark for the teams in a playoff position, the top 50
+in points, goals and assists, and the top 10 goalies by wins with save
+percentage and goals-against average. With it open, ← → change the tab. The
+tables come from the `api-web.nhle.com` standings and leaders endpoints, the
+goalies from the league's statistics service at `api.nhle.com`.
+
 Puck follows the Omarchy theme accent, window rounding, and language live.
 Until a language is picked under Setup > Language, it uses the system locale.
 
 ## Keys
 
-| Key           | Action                 |
-|---------------|------------------------|
-| ← / H         | Previous day           |
-| → / L         | Next day               |
-| T             | Current game day       |
-| N             | Next game day          |
-| ↑ ↓ / J K     | Scroll                 |
-| Space / R     | Refresh                |
-| ?             | Show or hide shortcuts |
-| Q             | Quit                   |
+| Key           | Action                   |
+|---------------|--------------------------|
+| ← / H         | Previous day             |
+| → / L         | Next day                 |
+| T             | Current game day         |
+| N             | Next game day            |
+| ↑ ↓ / J K     | Scroll                   |
+| Space / R     | Refresh                  |
+| Enter         | Show the goals of a game |
+| S             | Statistics               |
+| Esc           | Close                    |
+| ?             | Show or hide shortcuts   |
+| Q             | Quit                     |
 
 ## Build
 

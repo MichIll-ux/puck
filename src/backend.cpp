@@ -1,9 +1,12 @@
 #include "backend.h"
 
+#include <algorithm>
+
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QNetworkReply>
 #include <QNetworkRequest>
+#include <QUrl>
 
 namespace {
 
@@ -30,8 +33,8 @@ bool isFinal(const QString &state) { return state == "OFF" || state == "FINAL"; 
 
 }  // namespace
 
-Backend::Backend(const QString &baseUrl, QObject *parent)
-    : QObject(parent), m_baseUrl(baseUrl) {
+Backend::Backend(const QString &baseUrl, const QString &statsUrl, QObject *parent)
+    : QObject(parent), m_baseUrl(baseUrl), m_statsUrl(statsUrl) {
     m_refresh.setSingleShot(true);
     connect(&m_refresh, &QTimer::timeout, this, &Backend::refresh);
     connect(&m_network, &QNetworkAccessManager::finished, this, &Backend::finished);
@@ -140,6 +143,203 @@ QVariantMap Backend::boxscoreLine(const QJsonObject &boxscore, int playerId) {
     return {};
 }
 
+QVariantList Backend::parseScoring(const QJsonObject &landing) {
+    QVariantList periods;
+    for (const auto &periodValue : landing.value("summary").toObject().value("scoring").toArray()) {
+        const QJsonObject period = periodValue.toObject();
+        const QJsonObject descriptor = period.value("periodDescriptor").toObject();
+
+        QVariantList goals;
+        for (const auto &goalValue : period.value("goals").toArray()) {
+            const QJsonObject goal = goalValue.toObject();
+            QVariantList assists;
+            for (const auto &assistValue : goal.value("assists").toArray())
+                assists.append(assistValue.toObject().value("name").toObject().value("default").toString());
+            goals.append(QVariantMap{
+                {"team", goal.value("teamAbbrev").toObject().value("default").toString()},
+                {"scorer", goal.value("name").toObject().value("default").toString()},
+                {"goalsToDate", goal.value("goalsToDate").toInt()},
+                {"assists", assists},
+                {"time", goal.value("timeInPeriod").toString()},
+                // "ev", "pp" or "sh"; the modifier says "empty-net" or "penalty-shot".
+                {"strength", goal.value("strength").toString()},
+                {"modifier", goal.value("goalModifier").toString()},
+                {"away", goal.value("awayScore").toInt()},
+                {"home", goal.value("homeScore").toInt()},
+            });
+        }
+        if (goals.isEmpty())
+            continue;
+        periods.append(QVariantMap{
+            {"number", descriptor.value("number").toInt()},
+            {"type", descriptor.value("periodType").toString()},
+            {"goals", goals},
+        });
+    }
+    return periods;
+}
+
+namespace {
+
+// Team logos come in a light and a dark variant; the window is dark.
+QString darkLogo(const QString &abbrev) {
+    return "https://assets.nhle.com/logos/nhl/svg/" + abbrev + "_dark.svg";
+}
+
+QString fullName(const QJsonObject &player) {
+    return player.value("firstName").toObject().value("default").toString() + " " +
+           player.value("lastName").toObject().value("default").toString();
+}
+
+}  // namespace
+
+QVariantMap Backend::parseStandings(const QByteArray &json) {
+    const QJsonArray teams = QJsonDocument::fromJson(json).object().value("standings").toArray();
+    struct Row { int sequence; QVariantMap data; };
+    QList<Row> east, west;
+    qint64 season = 0;
+    for (const auto &value : teams) {
+        const QJsonObject team = value.toObject();
+        const QString abbrev = team.value("teamAbbrev").toObject().value("default").toString();
+        if (abbrev.isEmpty())
+            continue;
+        season = qMax(season, team.value("seasonId").toVariant().toLongLong());
+        const int sequence = team.value("conferenceSequence").toInt();
+        const int wildcard = team.value("wildcardSequence").toInt();
+        QVariantMap row{
+            {"rank", sequence},
+            {"abbrev", abbrev},
+            // "Hurricanes", not "Carolina Hurricanes": the table is narrow.
+            {"name", team.value("teamCommonName").toObject().value("default").toString()},
+            {"logo", darkLogo(abbrev)},
+            {"division", team.value("divisionName").toString()},
+            {"gp", team.value("gamesPlayed").toInt()},
+            {"w", team.value("wins").toInt()},
+            {"l", team.value("losses").toInt()},
+            {"otl", team.value("otLosses").toInt()},
+            {"pts", team.value("points").toInt()},
+            {"diff", team.value("goalDifferential").toInt()},
+            // The top three of each division and two wildcards play on.
+            {"playoff", team.value("divisionSequence").toInt() <= 3 || (wildcard >= 1 && wildcard <= 2)},
+        };
+        (team.value("conferenceName").toString() == "Eastern" ? east : west).append({sequence, row});
+    }
+    auto sorted = [](QList<Row> rows) {
+        std::sort(rows.begin(), rows.end(), [](const Row &a, const Row &b) { return a.sequence < b.sequence; });
+        QVariantList list;
+        for (const Row &row : rows)
+            list.append(row.data);
+        return list;
+    };
+    return {{"ok", !east.isEmpty() || !west.isEmpty()},
+            {"season", season},
+            {"east", sorted(east)},
+            {"west", sorted(west)}};
+}
+
+QVariantMap Backend::parseLeaders(const QByteArray &json) {
+    const QJsonObject root = QJsonDocument::fromJson(json).object();
+    auto list = [&](const char *category) {
+        QVariantList rows;
+        int rank = 0, previous = -1;
+        for (const auto &value : root.value(category).toArray()) {
+            const QJsonObject player = value.toObject();
+            const int score = player.value("value").toInt();
+            // Equal values share a place, the next one skips as in any table.
+            if (score != previous)
+                rank = rows.size() + 1;
+            previous = score;
+            const QString team = player.value("teamAbbrev").toString();
+            rows.append(QVariantMap{
+                {"rank", rank},
+                {"name", fullName(player)},
+                {"team", team},
+                {"logo", darkLogo(team)},
+                {"position", player.value("position").toString()},
+                {"value", score},
+            });
+        }
+        return rows;
+    };
+    return {{"goals", list("goals")}, {"assists", list("assists")}, {"points", list("points")}};
+}
+
+QVariantList Backend::parseGoalies(const QByteArray &json) {
+    QVariantList rows;
+    int rank = 0;
+    for (const auto &value : QJsonDocument::fromJson(json).object().value("data").toArray()) {
+        const QJsonObject goalie = value.toObject();
+        // A goalie traded in mid-season lists both teams, current one last.
+        const QString team = goalie.value("teamAbbrevs").toString().section(',', -1);
+        rows.append(QVariantMap{
+            {"rank", ++rank},
+            {"name", goalie.value("goalieFullName").toString()},
+            {"team", team},
+            {"logo", darkLogo(team)},
+            {"gp", goalie.value("gamesPlayed").toInt()},
+            {"w", goalie.value("wins").toInt()},
+            {"l", goalie.value("losses").toInt()},
+            {"otl", goalie.value("otLosses").toInt()},
+            {"svPct", goalie.value("savePct").toDouble()},
+            {"gaa", goalie.value("goalsAgainstAverage").toDouble()},
+            {"so", goalie.value("shutouts").toInt()},
+        });
+    }
+    return rows;
+}
+
+void Backend::loadStats(bool force) {
+    if (m_pending.contains("stats:standings") || m_pending.contains("stats:leaders") || m_pending.contains("stats:goalies"))
+        return;
+    const QDateTime updated = m_stats.value("updated").toDateTime();
+    if (!force && updated.isValid() && updated.secsTo(QDateTime::currentDateTime()) < 5 * 60)
+        return;
+
+    m_statsFailed = false;
+    m_pending.insert("stats:standings");
+    m_pending.insert("stats:leaders");
+    get(m_baseUrl + "/standings/now", Standings, "stats:standings");
+    get(m_baseUrl + "/skater-stats-leaders/current?categories=goals,assists,points&limit=50", Leaders, "stats:leaders");
+    m_stats["loading"] = true;
+    emit statsChanged();
+}
+
+void Backend::statsFinished(Kind kind, const QByteArray &body, bool ok) {
+    if (!ok) {
+        m_statsFailed = true;
+    } else if (kind == Standings) {
+        const QVariantMap standings = parseStandings(body);
+        if (!standings.value("ok").toBool()) {
+            m_statsFailed = true;
+        } else {
+            m_stats["east"] = standings.value("east");
+            m_stats["west"] = standings.value("west");
+            // The goalies are asked for the season the standings are in.
+            const QString sort = QString::fromLatin1(QUrl::toPercentEncoding(
+                R"([{"property":"wins","direction":"DESC"},{"property":"savePct","direction":"DESC"}])"));
+            const QString where = QString::fromLatin1(QUrl::toPercentEncoding(
+                QString("seasonId=%1 and gameTypeId=2").arg(standings.value("season").toLongLong())));
+            m_pending.insert("stats:goalies");
+            get(m_statsUrl + "/goalie/summary?limit=10&sort=" + sort + "&cayenneExp=" + where, Goalies, "stats:goalies");
+        }
+    } else if (kind == Leaders) {
+        const QVariantMap leaders = parseLeaders(body);
+        m_stats["goals"] = leaders.value("goals");
+        m_stats["assists"] = leaders.value("assists");
+        m_stats["points"] = leaders.value("points");
+    } else {
+        m_stats["goalies"] = parseGoalies(body);
+    }
+
+    const bool busy = m_pending.contains("stats:standings") || m_pending.contains("stats:leaders") ||
+                      m_pending.contains("stats:goalies");
+    m_stats["loading"] = busy;
+    m_stats["failed"] = m_statsFailed;
+    if (!busy && !m_statsFailed)
+        m_stats["updated"] = QDateTime::currentDateTime();
+    emit statsChanged();
+}
+
 void Backend::refresh() {
     if (m_date.isValid() && !isCurrentDay())
         load("/score/" + m_date.toString(Qt::ISODate));
@@ -166,8 +366,43 @@ void Backend::showNextGameDay() {
         nextDay();
 }
 
-QNetworkReply *Backend::get(const QString &path, Kind kind, const QString &key) {
-    QNetworkRequest request(QUrl(m_baseUrl + path));
+void Backend::showDetail(qint64 gameId) {
+    m_detailId = gameId;
+    if (m_scoring.contains(gameId)) {
+        setDetail(gameId, false, false, m_scoring.value(gameId));
+        return;
+    }
+    setDetail(gameId, true, false);
+    requestLanding(gameId);
+}
+
+void Backend::closeDetail() {
+    m_detailId = 0;
+    if (!m_detail.isEmpty()) {
+        m_detail.clear();
+        emit detailChanged();
+    }
+}
+
+void Backend::requestLanding(qint64 gameId) {
+    const QString key = "landing:" + QString::number(gameId);
+    if (m_pending.contains(key))
+        return;
+    m_pending.insert(key);
+    get(m_baseUrl + "/gamecenter/" + QString::number(gameId) + "/landing", Landing, key);
+}
+
+void Backend::setDetail(qint64 gameId, bool loading, bool failed, const QVariantList &periods) {
+    const QVariantMap detail{
+        {"id", gameId}, {"loading", loading}, {"failed", failed}, {"periods", periods}};
+    if (detail == m_detail)
+        return;
+    m_detail = detail;
+    emit detailChanged();
+}
+
+QNetworkReply *Backend::get(const QString &url, Kind kind, const QString &key) {
+    QNetworkRequest request{QUrl(url)};
     request.setHeader(QNetworkRequest::UserAgentHeader, "puck/0.2");
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
     request.setTransferTimeout(15000);
@@ -182,7 +417,7 @@ void Backend::load(const QString &path) {
     if (m_reply)
         m_reply->abort();
     m_refresh.stop();
-    m_reply = get(path, Score, {});
+    m_reply = get(m_baseUrl + path, Score, {});
 
     if (!m_loading) {
         m_loading = true;
@@ -204,9 +439,36 @@ void Backend::finished(QNetworkReply *reply) {
     m_pending.remove(key);
     if (reply->error() != QNetworkReply::NoError) {
         qWarning("puck: %s: %s", qPrintable(key), qPrintable(reply->errorString()));
+        if (kind == Standings || kind == Leaders || kind == Goalies) {
+            statsFinished(kind, {}, false);
+            return;
+        }
+        // A game's goals are asked for by the person looking at them, so a
+        // failure is shown there; the next refresh asks again.
+        if (kind == Landing && key.section(':', 1).toLongLong() == m_detailId && m_detail.value("periods").toList().isEmpty())
+            setDetail(m_detailId, false, true);
         return;
     }
     const QByteArray body = reply->readAll();
+    if (kind == Standings || kind == Leaders || kind == Goalies) {
+        statsFinished(kind, body, true);
+        return;
+    }
+    if (kind == Landing) {
+        const qint64 id = key.section(':', 1).toLongLong();
+        const QJsonObject landing = QJsonDocument::fromJson(body).object();
+        if (landing.isEmpty()) {
+            if (id == m_detailId && m_detail.value("periods").toList().isEmpty())
+                setDetail(id, false, true);
+            return;
+        }
+        const QVariantList periods = parseScoring(landing);
+        if (isFinal(landing.value("gameState").toString()))
+            m_scoring.insert(id, periods);
+        if (id == m_detailId)
+            setDetail(id, false, false, periods);
+        return;
+    }
     if (kind == Roster) {
         m_rosters.insert(key.section(':', 1), parseGermans(body));
     } else {
@@ -263,6 +525,10 @@ void Backend::scoreFinished(QNetworkReply *reply) {
     setError({});
     updateGermans();
     emit gamesChanged();
+    // A game that is still running changes its goals; an open detail view
+    // follows it.
+    if (m_detailId != 0 && !m_scoring.contains(m_detailId))
+        requestLanding(m_detailId);
     scheduleRefresh();
 }
 
@@ -271,7 +537,7 @@ void Backend::updateGermans() {
         if (m_pending.contains(key))
             return;
         m_pending.insert(key);
-        get(path, kind, key);
+        get(m_baseUrl + path, kind, key);
     };
 
     bool changed = false;
