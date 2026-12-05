@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Puck
+Comment=NHL games and scores at a glance
+Comment[de]=NHL-Spiele und Ergebnisse auf einen Blick
+Exec=puck
+Icon=puck
+Terminal=false
+Categories=Utility;
+Keywords=NHL;Hockey;Eishockey;Scores;Ergebnisse;
+StartupWMClass=puck

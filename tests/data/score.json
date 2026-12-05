@@ -1,0 +1,132 @@
+{
+ "prevDate": "2026-12-03",
+ "currentDate": "2026-12-04",
+ "nextDate": "2026-12-05",
+ "games": [
+  {
+   "id": 2026020460,
+   "gameDate": "2026-12-04",
+   "venue": {
+    "default": "UBS Arena"
+   },
+   "startTimeUTC": "2026-12-05T00:00:00Z",
+   "gameState": "OFF",
+   "gameScheduleState": "OK",
+   "awayTeam": {
+    "id": 28,
+    "name": {
+     "default": "Sharks"
+    },
+    "abbrev": "SJS",
+    "score": 3,
+    "sog": 31,
+    "logo": "https://assets.nhle.com/logos/nhl/svg/SJS_light.svg"
+   },
+   "homeTeam": {
+    "id": 2,
+    "name": {
+     "default": "Islanders"
+    },
+    "abbrev": "NYI",
+    "score": 2,
+    "sog": 29,
+    "logo": "https://assets.nhle.com/logos/nhl/svg/NYI_light.svg"
+   },
+   "clock": {
+    "timeRemaining": "00:00",
+    "secondsRemaining": 0,
+    "running": false,
+    "inIntermission": false
+   },
+   "period": 3,
+   "periodDescriptor": {
+    "number": 3,
+    "periodType": "REG",
+    "maxRegulationPeriods": 3
+   },
+   "gameOutcome": {
+    "lastPeriodType": "REG"
+   }
+  },
+  {
+   "id": 1,
+   "gameDate": "2026-12-04",
+   "venue": {
+    "default": "UBS Arena"
+   },
+   "startTimeUTC": "2026-12-05T00:00:00Z",
+   "gameState": "FUT",
+   "gameScheduleState": "OK",
+   "awayTeam": {
+    "id": 28,
+    "name": {
+     "default": "Sharks"
+    },
+    "abbrev": "SJS",
+    "logo": "https://assets.nhle.com/logos/nhl/svg/SJS_light.svg"
+   },
+   "homeTeam": {
+    "id": 2,
+    "name": {
+     "default": "Islanders"
+    },
+    "abbrev": "NYI",
+    "logo": "https://assets.nhle.com/logos/nhl/svg/NYI_light.svg"
+   },
+   "clock": {
+    "timeRemaining": "00:00",
+    "secondsRemaining": 0,
+    "running": false,
+    "inIntermission": false
+   },
+   "period": 3,
+   "periodDescriptor": {
+    "number": 3,
+    "periodType": "REG",
+    "maxRegulationPeriods": 3
+   }
+  },
+  {
+   "id": 2,
+   "gameDate": "2026-12-04",
+   "venue": {
+    "default": "UBS Arena"
+   },
+   "startTimeUTC": "2026-12-05T00:00:00Z",
+   "gameState": "LIVE",
+   "gameScheduleState": "OK",
+   "awayTeam": {
+    "id": 28,
+    "name": {
+     "default": "Sharks"
+    },
+    "abbrev": "SJS",
+    "score": 3,
+    "sog": 31,
+    "logo": "https://assets.nhle.com/logos/nhl/svg/SJS_light.svg"
+   },
+   "homeTeam": {
+    "id": 2,
+    "name": {
+     "default": "Islanders"
+    },
+    "abbrev": "NYI",
+    "score": 2,
+    "sog": 29,
+    "logo": "https://assets.nhle.com/logos/nhl/svg/NYI_light.svg"
+   },
+   "clock": {
+    "timeRemaining": "12:34",
+    "secondsRemaining": 754,
+    "running": true,
+    "inIntermission": false
+   },
+   "period": 3,
+   "periodDescriptor": {
+    "number": 2,
+    "periodType": "REG",
+    "maxRegulationPeriods": 3
+   }
+  }
+ ]
+}

@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <rect width="64" height="64" rx="14" fill="#FFD60A"/>
+  <!-- A puck seen from the side: dark body, lighter top face. -->
+  <path d="M14 30v8c0 4.4 8 8 18 8s18-3.6 18-8v-8z" fill="#111"/>
+  <ellipse cx="32" cy="30" rx="18" ry="8" fill="#3a3a3f"/>
+  <path d="M20 18l6 6M44 18l-6 6" stroke="#111" stroke-width="3" stroke-linecap="round"/>
+</svg>
